@@ -1,5 +1,5 @@
-# SmartCenter — Home Assistant 配置（主干可随 uv 升级，业务在 custom_components）
-default_config:
+# SmartCenter — Home Assistant 配置（lab 精简：去掉 default_config 以免冷启动装一堆无关依赖）
+# 生产镜像可用 default_config；本机闭环测试用显式组件列表。
 
 homeassistant:
   name: 智慧办公室中央总控
@@ -8,17 +8,35 @@ homeassistant:
   unit_system: metric
   currency: CNY
   country: CN
-  internal_url: "http://smartcenter.lobn:8123"
-  # 外网 URL 如需再配；办公室默认内网
+  internal_url: "http://127.0.0.1:8123"
   packages:
     rfid_asset_guard: !include packages/rfid_asset_guard.yaml
     door_mqtt: !include packages/door_mqtt.yaml
     face_grant_mqtt: !include packages/face_grant_mqtt.yaml
 
+# 核心 UI / API
+http:
+frontend:
+api:
+auth:
+config:
+websocket_api:
+system_log:
 logger:
   default: info
   logs:
     custom_components.lobn_office: debug
+    homeassistant.components.mqtt: info
 
-# lobn_office 通过 UI 配置流添加；勿在此写继电器 URL（放 secrets / 集成选项）
-# RFID 资产防盗：packages/rfid_asset_guard.yaml（仅店内 HA，不进 FireClassroom）
+# 业务依赖（entities/automations 在 packages；此处保证 domain 可装）
+input_text:
+input_boolean:
+script:
+person:
+zone:
+sun:
+history:
+logbook:
+recorder:
+
+# lobn_office 通过 UI / config_entries 添加；勿在此写继电器 URL
