@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import * as Switch from "@radix-ui/react-switch";
+import { type ColumnDef } from "@tanstack/react-table";
 import { UserPlus } from "lucide-react";
 import { api, type Person } from "@/api/client";
 import { CreatePersonDrawer } from "@/components/CreatePersonDrawer";
 import { StatusBadge } from "@/components/ui/StatusBadge";
-import { Drawer } from "@/components/ui/Drawer";
-import { Segmented, Toolbar } from "@/components/ui/Toolbar";
+import { DataTable } from "@/components/ui/DataTable";
+import { Drawer, DrawerSection } from "@/components/ui/Drawer";
+import { Segmented } from "@/components/ui/Toolbar";
 import { useToast } from "@/components/ui/Toast";
+import { debounce } from "@/lib/debounce";
 
 function fmtTime(ts?: number | null) {
   if (!ts) return "—";
@@ -39,26 +42,32 @@ export function PeoplePage() {
   const peek = params.get("peek");
 
   const [q, setQ] = useState("");
+  const [qDebounced, setQDebounced] = useState("");
   const [items, setItems] = useState<Person[]>([]);
   const [loading, setLoading] = useState(false);
   const [detail, setDetail] = useState<Person | null>(null);
   const [creating, setCreating] = useState(false);
 
+  useEffect(() => {
+    const run = debounce((v: string) => setQDebounced(v), 220);
+    run(q);
+    return () => run.cancel();
+  }, [q]);
+
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const r = await api.listPersons(q.trim(), scope);
+      const r = await api.listPersons(qDebounced.trim(), scope);
       setItems(r.items || []);
     } catch (e) {
       toast.push(String(e instanceof Error ? e.message : e));
     } finally {
       setLoading(false);
     }
-  }, [q, scope, toast]);
+  }, [qDebounced, scope, toast]);
 
   useEffect(() => {
-    const t = window.setTimeout(load, 160);
-    return () => window.clearTimeout(t);
+    load();
   }, [load]);
 
   useEffect(() => {
@@ -66,12 +75,6 @@ export function PeoplePage() {
     const hit = items.find((p) => p.user_id === peek);
     if (hit) setDetail(hit);
   }, [peek, items]);
-
-  const filtered = useMemo(() => {
-    const list = [...items];
-    list.sort((a, b) => (b.last_seen_at || b.updated_at || 0) - (a.last_seen_at || a.updated_at || 0));
-    return list;
-  }, [items]);
 
   const setScope = (v: string) => {
     const next = new URLSearchParams(params);
@@ -94,6 +97,90 @@ export function PeoplePage() {
     setParams(next, { replace: true });
   };
 
+  const columns = useMemo<ColumnDef<Person, unknown>[]>(
+    () => [
+      {
+        id: "display_name",
+        accessorKey: "display_name",
+        header: "姓名",
+        size: 140,
+        cell: ({ row }) => <span className="strong">{row.original.display_name || "未命名"}</span>,
+      },
+      {
+        id: "kind",
+        header: "身份",
+        size: 160,
+        accessorFn: (p) => kindLabel(p),
+        cell: ({ row }) => (
+          <>
+            <span className="pill">{kindLabel(row.original)}</span>
+            <span className="muted" style={{ marginLeft: 6, fontSize: "0.78rem" }}>
+              {originHint(row.original)}
+            </span>
+          </>
+        ),
+      },
+      {
+        id: "visit_count",
+        accessorKey: "visit_count",
+        header: "造访",
+        size: 72,
+        cell: ({ row }) => <span className="mono">{row.original.visit_count ?? 0}</span>,
+      },
+      {
+        id: "face_status",
+        accessorKey: "face_status",
+        header: "人脸",
+        size: 100,
+        cell: ({ row }) => <StatusBadge status={row.original.face_status} />,
+      },
+      {
+        id: "can_open",
+        header: "可开门",
+        size: 88,
+        enableSorting: false,
+        cell: ({ row }) => {
+          const p = row.original;
+          if (p.person_kind === "stranger") return <span className="muted">—</span>;
+          return (
+            <span
+              onClick={(e) => e.stopPropagation()}
+              onKeyDown={(e) => e.stopPropagation()}
+            >
+              <Switch.Root
+                className="switch"
+                checked={!!p.can_open}
+                onCheckedChange={async (on) => {
+                  try {
+                    if (on) await api.enablePerson(p.user_id);
+                    else await api.disablePerson(p.user_id);
+                    toast.push(on ? "已启用" : "已停用");
+                    load();
+                  } catch {
+                    toast.push("操作失败");
+                  }
+                }}
+                aria-label="可开门"
+              >
+                <Switch.Thumb className="switch-thumb" />
+              </Switch.Root>
+            </span>
+          );
+        },
+      },
+      {
+        id: "last_seen",
+        header: "最近出现",
+        size: 160,
+        accessorFn: (p) => p.last_seen_at || p.updated_at || 0,
+        cell: ({ row }) => (
+          <span className="muted">{fmtTime(row.original.last_seen_at || row.original.updated_at)}</span>
+        ),
+      },
+    ],
+    [load, toast],
+  );
+
   return (
     <div className="page">
       <div className="page-head">
@@ -106,92 +193,41 @@ export function PeoplePage() {
         </button>
       </div>
 
-      <Toolbar q={q} onQ={setQ} placeholder="姓名 / user_id" onRefresh={load} refreshing={loading}>
-        <Segmented
-          value={scope}
-          onChange={setScope}
-          options={[
-            { value: "all", label: "全部" },
-            { value: "sighted", label: "已造访" },
-            { value: "stranger", label: "陌生人" },
-            { value: "credential", label: "仅凭证" },
-          ]}
-        />
-      </Toolbar>
-
-      <div className="table-card">
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th>姓名</th>
-              <th>身份</th>
-              <th>造访</th>
-              <th>人脸</th>
-              <th>可开门</th>
-              <th>最近出现</th>
-            </tr>
-          </thead>
-          <tbody>
-            {filtered.length === 0 ? (
-              <tr>
-                <td colSpan={6} className="empty-cell">
-                  {loading
-                    ? "加载中…"
-                    : "暂无人员 — 点「新建人员」手动录入，或等门口识别自动建档"}
-                </td>
-              </tr>
-            ) : (
-              filtered.map((p) => (
-                <tr key={p.user_id} className="click-row" onClick={() => openPeek(p)}>
-                  <td className="strong">{p.display_name || "未命名"}</td>
-                  <td>
-                    <span className="pill">{kindLabel(p)}</span>
-                    <span className="muted" style={{ marginLeft: 6, fontSize: "0.78rem" }}>
-                      {originHint(p)}
-                    </span>
-                  </td>
-                  <td className="mono">{p.visit_count ?? 0}</td>
-                  <td>
-                    <StatusBadge status={p.face_status} />
-                  </td>
-                  <td
-                    onClick={(e) => e.stopPropagation()}
-                    onKeyDown={(e) => e.stopPropagation()}
-                  >
-                    {p.person_kind === "stranger" ? (
-                      <span className="muted">—</span>
-                    ) : (
-                      <Switch.Root
-                        className="switch"
-                        checked={!!p.can_open}
-                        onCheckedChange={async (on) => {
-                          try {
-                            if (on) await api.enablePerson(p.user_id);
-                            else await api.disablePerson(p.user_id);
-                            toast.push(on ? "已启用" : "已停用");
-                            load();
-                          } catch {
-                            toast.push("操作失败");
-                          }
-                        }}
-                        aria-label="可开门"
-                      >
-                        <Switch.Thumb className="switch-thumb" />
-                      </Switch.Root>
-                    )}
-                  </td>
-                  <td className="muted">{fmtTime(p.last_seen_at || p.updated_at)}</td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
+      <DataTable
+        data={items}
+        columns={columns}
+        storageKey="people-table"
+        globalFilter={q}
+        onGlobalFilterChange={setQ}
+        searchPlaceholder="姓名 / user_id"
+        getRowId={(p) => p.user_id}
+        onRowClick={openPeek}
+        empty={loading ? "加载中…" : "暂无人员 — 点「新建人员」手动录入，或等门口识别自动建档"}
+        toolbarLeft={
+          <Segmented
+            value={scope}
+            onChange={setScope}
+            options={[
+              { value: "all", label: "全部" },
+              { value: "sighted", label: "已造访" },
+              { value: "stranger", label: "陌生人" },
+              { value: "credential", label: "仅凭证" },
+            ]}
+          />
+        }
+        toolbarRight={
+          <button type="button" className="btn ghost" onClick={load} disabled={loading}>
+            刷新
+          </button>
+        }
+      />
 
       <Drawer
         open={!!detail}
         onOpenChange={(o) => !o && closePeek()}
         title={detail?.display_name || detail?.user_id || "人员"}
+        subtitle={detail ? <span className="mono">{detail.user_id}</span> : undefined}
+        wide
         footer={
           detail ? (
             <>
@@ -211,23 +247,33 @@ export function PeoplePage() {
       >
         {detail ? (
           <>
-            <div className="drawer-meta">
-              <StatusBadge status={detail.face_status} />
-              <span className="pill">{kindLabel(detail)}</span>
-              <span className="sub mono">user_id {detail.user_id}</span>
-            </div>
-            <p className="note">
-              {originHint(detail)} · 造访 {detail.visit_count ?? 0} 次
-              {typeof detail.frame_count === "number" ? ` · 合格帧 ${detail.frame_count}` : ""}
-            </p>
-            <p className="note" style={{ marginTop: 10 }}>
-              预约平台录入的人脸只是凭证；只有「造访」表示监控真实见过此人。陌生人可在档案里关联到正式身份。
-            </p>
-            <p style={{ marginTop: 12 }}>
-              <Link className="linkish" to={`/people/${detail.user_id}`}>
-                查看完整档案 →
-              </Link>
-            </p>
+            <DrawerSection title="身份">
+              <div className="drawer-meta" style={{ marginBottom: 0 }}>
+                <StatusBadge status={detail.face_status} />
+                <span className="pill">{kindLabel(detail)}</span>
+              </div>
+              <dl className="drawer-kv" style={{ marginTop: 12 }}>
+                <dt>来源</dt>
+                <dd>{originHint(detail)}</dd>
+                <dt>造访</dt>
+                <dd>
+                  {detail.visit_count ?? 0} 次
+                  {typeof detail.frame_count === "number" ? ` · 合格帧 ${detail.frame_count}` : ""}
+                </dd>
+                <dt>最近</dt>
+                <dd>{fmtTime(detail.last_seen_at || detail.updated_at)}</dd>
+              </dl>
+            </DrawerSection>
+            <DrawerSection title="说明">
+              <p className="note" style={{ margin: 0 }}>
+                预约平台录入的人脸只是凭证；只有「造访」表示监控真实见过此人。陌生人可在档案里关联到正式身份。
+              </p>
+              <p style={{ marginTop: 10, marginBottom: 0 }}>
+                <Link className="linkish" to={`/people/${detail.user_id}`}>
+                  查看完整档案 →
+                </Link>
+              </p>
+            </DrawerSection>
           </>
         ) : null}
       </Drawer>

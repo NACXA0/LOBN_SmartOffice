@@ -153,6 +153,48 @@ export type AlertRow = {
   acked: boolean;
 };
 
+export type AssetRow = {
+  tag_id: string;
+  name: string;
+  space_id: string;
+  custodian: string;
+  status: string;
+  updated_at: number;
+};
+
+export type AiStatus = {
+  configured: boolean;
+  model?: string;
+  base_url?: string;
+  enabled?: boolean;
+  per_minute?: number;
+  per_day?: number;
+  has_api_key?: boolean;
+  runtime?: Record<string, unknown>;
+};
+
+export type SceneSummary = {
+  id: string;
+  name: string;
+  kind: string;
+  adapter: string;
+  space_ids: string[];
+  enabled: boolean;
+};
+
+export type SceneDevice = {
+  id: string;
+  scene_id: string;
+  space_id: string;
+  name: string;
+  kind: string;
+  protocol: string;
+  status: Record<string, unknown>;
+  online: boolean;
+  last_seen_at?: number | null;
+  updated_at: number;
+};
+
 export type PersonDetail = Person & {
   frame_count: number;
   frames: { index: number; url: string; id?: number }[];
@@ -391,7 +433,72 @@ export const api = {
   },
   ackAlert: (id: number) => json(`/api/alerts/${id}/ack`, { method: "POST" }),
   strangers: (limit = 40) => json<{ items: (MatchAuditRow & { bucket: string })[] }>(`/api/match-strangers?limit=${limit}`),
-  aiStatus: () => json<{ configured: boolean; model?: string }>("/api/ai/status"),
+  aiStatus: () => json<AiStatus>("/api/ai/status"),
+  aiSettings: () => json<AiStatus>("/api/ai/settings"),
+  putAiSettings: (body: Record<string, unknown>) =>
+    json<AiStatus>("/api/ai/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  listAssets: (opts?: { q?: string; space_id?: string; status?: string; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (opts?.q) qs.set("q", opts.q);
+    if (opts?.space_id) qs.set("space_id", opts.space_id);
+    if (opts?.status) qs.set("status", opts.status);
+    if (opts?.limit) qs.set("limit", String(opts.limit));
+    const s = qs.toString();
+    return json<{ items: AssetRow[] }>(`/api/assets${s ? `?${s}` : ""}`);
+  },
+  upsertAsset: (body: {
+    tag_id: string;
+    name?: string;
+    space_id?: string;
+    custodian?: string;
+    status?: string;
+  }) =>
+    json<AssetRow>("/api/assets", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  deleteAsset: (tag_id: string) =>
+    json<{ ok: boolean }>(`/api/assets/${encodeURIComponent(tag_id)}`, { method: "DELETE" }),
+  publishAllowlist: (room: string, force_empty = false) =>
+    json<{ ok: boolean; rev?: number; tags?: string[]; reason?: string }>("/api/assets/publish-allowlist", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ room, force_empty }),
+    }),
+  listDevices: (opts?: { scene_id?: string; space_id?: string; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (opts?.scene_id) qs.set("scene_id", opts.scene_id);
+    if (opts?.space_id) qs.set("space_id", opts.space_id);
+    if (opts?.limit) qs.set("limit", String(opts.limit));
+    const s = qs.toString();
+    return json<{ items: SceneDevice[] }>(`/api/devices${s ? `?${s}` : ""}`);
+  },
+  upsertDevice: (body: {
+    id: string;
+    scene_id?: string;
+    space_id?: string;
+    name?: string;
+    kind?: string;
+    protocol?: string;
+  }) =>
+    json<SceneDevice>("/api/devices", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  deleteDevice: (id: string) =>
+    json<{ ok: boolean }>(`/api/devices/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  deviceHeartbeat: (id: string, body: Record<string, unknown>) =>
+    json<SceneDevice>(`/api/devices/${encodeURIComponent(id)}/heartbeat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
   explainCrop: (record_id: number, kind: "match" | "alert" = "match") =>
     json<{ ok: boolean; text?: string; reason?: string }>("/api/ai/explain-crop", {
       method: "POST",
@@ -405,7 +512,7 @@ export const api = {
       body: JSON.stringify({ space_id, prompt }),
     }),
   vlmAlert: (alert_id: number) =>
-    json<{ ok: boolean; text?: string }>("/api/ai/vlm", {
+    json<{ ok: boolean; text?: string; reason?: string }>("/api/ai/vlm", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ alert_id }),

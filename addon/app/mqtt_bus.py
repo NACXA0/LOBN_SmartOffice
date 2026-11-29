@@ -52,7 +52,12 @@ class MqttBus:
                         await client.subscribe("frigate/events")
                         await client.subscribe("home/+/door/state")
                         await client.subscribe("home/+/rfid/event")
-                        _LOGGER.info("mqtt subscribed frigate/events + door/state + rfid/event @ %s", self.host)
+                        # 教室专有设备（非 ESPHome）：屏/控制器心跳
+                        await client.subscribe("classroom/+/device/+/state")
+                        _LOGGER.info(
+                            "mqtt subscribed frigate/events + door/state + rfid/event + classroom devices @ %s",
+                            self.host,
+                        )
                         async for message in client.messages:
                             try:
                                 payload = json.loads(message.payload.decode("utf-8"))

@@ -27,11 +27,30 @@ class AiClient:
         self.base_url = (base_url or "").rstrip("/")
         self.api_key = api_key or ""
         self.model = model or "gpt-4o-mini"
+        self._enabled = True
         self.bucket = TokenBucket(per_minute=per_minute, per_day=per_day)
 
     @property
     def configured(self) -> bool:
-        return bool(self.base_url)
+        return bool(self.base_url) and getattr(self, "_enabled", True)
+
+    def apply_runtime(self, cfg: dict[str, Any]) -> None:
+        """热更新运行时配置（来自 app_kv，不写 options.json）。"""
+        if "enabled" in cfg:
+            self._enabled = bool(cfg.get("enabled"))
+        if cfg.get("base_url") is not None:
+            self.base_url = str(cfg.get("base_url") or "").rstrip("/")
+        if cfg.get("api_key") is not None:
+            self.api_key = str(cfg.get("api_key") or "")
+        if cfg.get("model"):
+            self.model = str(cfg.get("model") or self.model)
+        pm = cfg.get("per_minute")
+        pd = cfg.get("per_day")
+        if pm is not None or pd is not None:
+            self.bucket = TokenBucket(
+                per_minute=float(pm if pm is not None else self.bucket.per_minute),
+                per_day=float(pd if pd is not None else self.bucket.per_day),
+            )
 
     def _headers(self) -> dict[str, str]:
         h = {"Content-Type": "application/json"}

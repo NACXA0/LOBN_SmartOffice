@@ -2,9 +2,10 @@ import { NavLink } from "react-router-dom";
 import { NAV } from "./nav";
 
 export function BottomNav() {
+  const items = NAV.filter((n) => n.mobile !== false);
   return (
     <nav className="bottomnav" aria-label="移动导航">
-      {NAV.map((item) => {
+      {items.map((item) => {
         const Icon = item.icon;
         return (
           <NavLink

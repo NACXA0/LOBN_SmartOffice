@@ -154,6 +154,24 @@ CREATE TABLE IF NOT EXISTS allowlist_meta (
   rev INTEGER NOT NULL DEFAULT 0,
   updated_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS app_kv (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL DEFAULT '',
+  updated_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS scene_devices (
+  id TEXT PRIMARY KEY,
+  scene_id TEXT NOT NULL DEFAULT '',
+  space_id TEXT NOT NULL DEFAULT '',
+  name TEXT NOT NULL DEFAULT '',
+  kind TEXT NOT NULL DEFAULT 'panel',
+  protocol TEXT NOT NULL DEFAULT 'mqtt',
+  status_json TEXT NOT NULL DEFAULT '{}',
+  online INTEGER NOT NULL DEFAULT 0,
+  last_seen_at REAL,
+  updated_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_scene_devices_scene ON scene_devices(scene_id);
 CREATE TABLE IF NOT EXISTS visits (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id TEXT NOT NULL,
@@ -298,6 +316,33 @@ class GalleryStore:
             """
         )
 
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS app_kv (
+              key TEXT PRIMARY KEY,
+              value TEXT NOT NULL DEFAULT '',
+              updated_at REAL NOT NULL
+            )
+            """
+        )
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS scene_devices (
+              id TEXT PRIMARY KEY,
+              scene_id TEXT NOT NULL DEFAULT '',
+              space_id TEXT NOT NULL DEFAULT '',
+              name TEXT NOT NULL DEFAULT '',
+              kind TEXT NOT NULL DEFAULT 'panel',
+              protocol TEXT NOT NULL DEFAULT 'mqtt',
+              status_json TEXT NOT NULL DEFAULT '{}',
+              online INTEGER NOT NULL DEFAULT 0,
+              last_seen_at REAL,
+              updated_at REAL NOT NULL
+            )
+            """
+        )
+        self._conn.execute("CREATE INDEX IF NOT EXISTS idx_scene_devices_scene ON scene_devices(scene_id)")
+
     def _invalidate_cache(self) -> None:
         self._dash_cache = None
         self._dash_cache_at = 0.0
@@ -404,8 +449,8 @@ class GalleryStore:
             return None
         return self._person_from_row(r)
 
-    def list_persons(self, *, scope: str = "all", limit: int | None = None) -> list[PersonRow]:
-        """scope: all|sighted|credential|stranger — credential=仅预约凭证未造访。"""
+    def list_persons(self, *, scope: str = "all", limit: int | None = 500) -> list[PersonRow]:
+        """scope: all|sighted|credential|stranger — credential=仅预约凭证未造访。默认上限防全表拖垮。"""
         where = ""
         if scope == "sighted":
             where = "WHERE sighted=1 OR visit_count>0"
@@ -414,8 +459,8 @@ class GalleryStore:
         elif scope == "stranger":
             where = "WHERE person_kind='stranger'"
         sql = f"SELECT * FROM persons {where} ORDER BY COALESCE(last_seen_at, updated_at) DESC"
-        if limit is not None:
-            sql += f" LIMIT {int(max(1, limit))}"
+        cap = 2000 if limit is None else max(1, min(int(limit), 2000))
+        sql += f" LIMIT {cap}"
         rows = self._conn.execute(sql).fetchall()
         return [self._person_from_row(r) for r in rows]
 
@@ -1918,10 +1963,32 @@ class GalleryStore:
             "updated_at": float(r["updated_at"]),
         }
 
-    def list_assets(self, limit: int = 200) -> list[dict[str, Any]]:
+    def list_assets(
+        self,
+        limit: int = 200,
+        *,
+        space_id: str | None = None,
+        status: str | None = None,
+        q: str | None = None,
+    ) -> list[dict[str, Any]]:
+        # 单次查询带过滤，禁止先全表再 Python 扫
+        clauses: list[str] = []
+        args: list[Any] = []
+        if space_id:
+            clauses.append("space_id=?")
+            args.append(space_id)
+        if status:
+            clauses.append("status=?")
+            args.append(status)
+        if q and q.strip():
+            like = f"%{q.strip()}%"
+            clauses.append("(tag_id LIKE ? OR name LIKE ? OR custodian LIKE ?)")
+            args.extend([like, like, like])
+        where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+        args.append(max(1, min(int(limit), 1000)))
         rows = self._conn.execute(
-            "SELECT * FROM assets ORDER BY updated_at DESC LIMIT ?",
-            (limit,),
+            f"SELECT * FROM assets {where} ORDER BY updated_at DESC LIMIT ?",
+            tuple(args),
         ).fetchall()
         return [
             {
@@ -2426,3 +2493,183 @@ class GalleryStore:
             (door, cutoff),
         ).fetchone()
         return bool(r)
+
+    # --- app_kv / AI runtime ---
+    def get_kv(self, key: str, default: str = "") -> str:
+        r = self._conn.execute("SELECT value FROM app_kv WHERE key=?", (key,)).fetchone()
+        return str(r["value"]) if r else default
+
+    def set_kv(self, key: str, value: str) -> None:
+        self._conn.execute(
+            """
+            INSERT INTO app_kv(key, value, updated_at) VALUES(?,?,?)
+            ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at
+            """,
+            (key, value, time.time()),
+        )
+        self._conn.commit()
+
+    def get_ai_settings(self) -> dict[str, Any]:
+        import json
+        raw = self.get_kv("ai_settings", "")
+        if not raw:
+            return {}
+        try:
+            data = json.loads(raw)
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
+
+    def set_ai_settings(self, patch: dict[str, Any]) -> dict[str, Any]:
+        import json
+        cur = self.get_ai_settings()
+        for k in ("base_url", "api_key", "model", "per_minute", "per_day", "enabled"):
+            if k in patch and patch[k] is not None:
+                cur[k] = patch[k]
+        self.set_kv("ai_settings", json.dumps(cur, ensure_ascii=False))
+        return cur
+
+    # --- scene devices (非 ESPHome：教室屏/专有控制器) ---
+    def _device_row(self, r: sqlite3.Row) -> dict[str, Any]:
+        import json
+        status = {}
+        try:
+            status = json.loads(r["status_json"] or "{}")
+        except Exception:
+            status = {}
+        return {
+            "id": r["id"],
+            "scene_id": r["scene_id"],
+            "space_id": r["space_id"],
+            "name": r["name"],
+            "kind": r["kind"],
+            "protocol": r["protocol"],
+            "status": status if isinstance(status, dict) else {},
+            "online": bool(r["online"]),
+            "last_seen_at": float(r["last_seen_at"]) if r["last_seen_at"] is not None else None,
+            "updated_at": float(r["updated_at"]),
+        }
+
+    def upsert_scene_device(
+        self,
+        device_id: str,
+        *,
+        scene_id: str = "",
+        space_id: str = "",
+        name: str = "",
+        kind: str = "panel",
+        protocol: str = "mqtt",
+    ) -> dict[str, Any]:
+        now = time.time()
+        self._conn.execute(
+            """
+            INSERT INTO scene_devices(id, scene_id, space_id, name, kind, protocol, status_json, online, last_seen_at, updated_at)
+            VALUES(?,?,?,?,?,?, '{}', 0, NULL, ?)
+            ON CONFLICT(id) DO UPDATE SET
+              scene_id=CASE WHEN excluded.scene_id!='' THEN excluded.scene_id ELSE scene_devices.scene_id END,
+              space_id=CASE WHEN excluded.space_id!='' THEN excluded.space_id ELSE scene_devices.space_id END,
+              name=CASE WHEN excluded.name!='' THEN excluded.name ELSE scene_devices.name END,
+              kind=CASE WHEN excluded.kind!='' THEN excluded.kind ELSE scene_devices.kind END,
+              protocol=CASE WHEN excluded.protocol!='' THEN excluded.protocol ELSE scene_devices.protocol END,
+              updated_at=excluded.updated_at
+            """,
+            (device_id, scene_id, space_id, name or device_id, kind, protocol, now),
+        )
+        self._conn.commit()
+        return self.get_scene_device(device_id) or {}
+
+    def get_scene_device(self, device_id: str) -> dict[str, Any] | None:
+        r = self._conn.execute("SELECT * FROM scene_devices WHERE id=?", (device_id,)).fetchone()
+        return self._device_row(r) if r else None
+
+    def list_scene_devices(
+        self,
+        *,
+        scene_id: str | None = None,
+        space_id: str | None = None,
+        limit: int = 200,
+    ) -> list[dict[str, Any]]:
+        clauses: list[str] = []
+        args: list[Any] = []
+        if scene_id:
+            clauses.append("scene_id=?")
+            args.append(scene_id)
+        if space_id:
+            clauses.append("space_id=?")
+            args.append(space_id)
+        where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+        args.append(max(1, min(int(limit), 500)))
+        rows = self._conn.execute(
+            f"SELECT * FROM scene_devices {where} ORDER BY updated_at DESC LIMIT ?",
+            tuple(args),
+        ).fetchall()
+        return [self._device_row(r) for r in rows]
+
+    def delete_scene_device(self, device_id: str) -> bool:
+        cur = self._conn.execute("DELETE FROM scene_devices WHERE id=?", (device_id,))
+        self._conn.commit()
+        return (cur.rowcount or 0) > 0
+
+    def touch_scene_device(
+        self,
+        device_id: str,
+        *,
+        status: dict[str, Any] | None = None,
+        online: bool = True,
+        scene_id: str = "",
+        space_id: str = "",
+        name: str = "",
+        kind: str = "",
+    ) -> dict[str, Any]:
+        """心跳/状态上报：按主键更新，不做全表扫描。"""
+        import json
+        now = time.time()
+        existing = self.get_scene_device(device_id)
+        if not existing:
+            self.upsert_scene_device(
+                device_id,
+                scene_id=scene_id,
+                space_id=space_id,
+                name=name or device_id,
+                kind=kind or "panel",
+            )
+        if status is not None:
+            status_json = json.dumps(status, ensure_ascii=False)
+        else:
+            prev = (existing or {}).get("status") or {}
+            status_json = json.dumps(prev if isinstance(prev, dict) else {}, ensure_ascii=False)
+        self._conn.execute(
+            """
+            UPDATE scene_devices SET
+              status_json=?, online=?, last_seen_at=?, updated_at=?,
+              scene_id=CASE WHEN ?!='' THEN ? ELSE scene_id END,
+              space_id=CASE WHEN ?!='' THEN ? ELSE space_id END,
+              name=CASE WHEN ?!='' THEN ? ELSE name END,
+              kind=CASE WHEN ?!='' THEN ? ELSE kind END
+            WHERE id=?
+            """,
+            (
+                status_json,
+                1 if online else 0,
+                now,
+                now,
+                scene_id, scene_id,
+                space_id, space_id,
+                name, name,
+                kind, kind,
+                device_id,
+            ),
+        )
+        self._conn.commit()
+        return self.get_scene_device(device_id) or {}
+
+    def mark_devices_stale(self, *, stale_after_sec: float = 120.0) -> int:
+        """离线判定：只 UPDATE 过期行，避免逐条遍历。"""
+        cutoff = time.time() - max(30.0, stale_after_sec)
+        cur = self._conn.execute(
+            "UPDATE scene_devices SET online=0 WHERE online=1 AND (last_seen_at IS NULL OR last_seen_at < ?)",
+            (cutoff,),
+        )
+        self._conn.commit()
+        return int(cur.rowcount or 0)
+

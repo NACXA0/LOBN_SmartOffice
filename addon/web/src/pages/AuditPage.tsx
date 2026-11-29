@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { type ColumnDef } from "@tanstack/react-table";
 import { api, type AuditRow, type MatchAuditRow } from "@/api/client";
-import { Drawer } from "@/components/ui/Drawer";
-import { Segmented, Toolbar } from "@/components/ui/Toolbar";
+import { DataTable } from "@/components/ui/DataTable";
+import { Drawer, DrawerSection } from "@/components/ui/Drawer";
+import { Segmented } from "@/components/ui/Toolbar";
 import { useToast } from "@/components/ui/Toast";
+import { debounce } from "@/lib/debounce";
 
 function fmtTime(ts: number) {
   return new Date(ts * 1000).toLocaleString("zh-CN", { hour12: false });
@@ -23,6 +26,7 @@ export function AuditPage() {
   const tab = params.get("tab") || "ledger";
 
   const [q, setQ] = useState("");
+  const [qDebounced, setQDebounced] = useState("");
   const [items, setItems] = useState<AuditRow[]>([]);
   const [alerts, setAlerts] = useState<{ id: number; kind: string; title: string; space_id: string; created_at: number }[]>([]);
   const [strangers, setStrangers] = useState<(MatchAuditRow & { bucket: string })[]>([]);
@@ -30,6 +34,12 @@ export function AuditPage() {
   const [selected, setSelected] = useState<AuditRow | null>(null);
   const [matchHint, setMatchHint] = useState<MatchAuditRow | null>(null);
   const [aiOk, setAiOk] = useState(false);
+
+  useEffect(() => {
+    const run = debounce((v: string) => setQDebounced(v), 200);
+    run(q);
+    return () => run.cancel();
+  }, [q]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -46,8 +56,8 @@ export function AuditPage() {
         const src = source === "all" ? "" : source;
         const a = await api.audit(res, 100, src);
         let list = a.items || [];
-        if (q.trim()) {
-          const needle = q.trim().toLowerCase();
+        if (qDebounced.trim()) {
+          const needle = qDebounced.trim().toLowerCase();
           list = list.filter(
             (r) =>
               (r.user_id || "").toLowerCase().includes(needle) ||
@@ -63,11 +73,10 @@ export function AuditPage() {
     } finally {
       setLoading(false);
     }
-  }, [result, source, q, toast, tab]);
+  }, [result, source, qDebounced, toast, tab]);
 
   useEffect(() => {
-    const t = window.setTimeout(load, 120);
-    return () => window.clearTimeout(t);
+    load();
   }, [load]);
 
   const setFilter = (key: "result" | "source", v: string) => {
@@ -91,6 +100,52 @@ export function AuditPage() {
     }
   };
 
+  const columns = useMemo<ColumnDef<AuditRow, unknown>[]>(
+    () => [
+      {
+        id: "created_at",
+        accessorKey: "created_at",
+        header: "时间",
+        size: 160,
+        cell: ({ row }) => <span className="muted">{fmtTime(row.original.created_at)}</span>,
+      },
+      {
+        id: "source",
+        accessorKey: "source",
+        header: "来源",
+        size: 88,
+        cell: ({ row }) => SOURCE_LABEL[row.original.source] || row.original.source,
+      },
+      {
+        id: "person",
+        header: "人员",
+        size: 160,
+        accessorFn: (r) => r.display_name || r.user_id || "",
+        cell: ({ row }) => (
+          <>
+            <span className="strong">{row.original.display_name || row.original.user_id || "—"}</span>
+            {row.original.user_id ? <div className="sub mono">{row.original.user_id}</div> : null}
+          </>
+        ),
+      },
+      {
+        id: "door",
+        accessorKey: "door",
+        header: "门",
+        size: 110,
+        cell: ({ getValue }) => <span className="mono">{String(getValue())}</span>,
+      },
+      {
+        id: "result",
+        accessorKey: "result",
+        header: "结果",
+        size: 80,
+        cell: ({ row }) => <span className={`dec ${row.original.result}`}>{row.original.result}</span>,
+      },
+    ],
+    [],
+  );
+
   return (
     <div className="page">
       <div className="page-head">
@@ -100,45 +155,47 @@ export function AuditPage() {
         </div>
       </div>
 
-      <Toolbar q={q} onQ={setQ} placeholder="人员 / 门 / command_id" onRefresh={load} refreshing={loading}>
-        <Segmented
-          value={tab}
-          onChange={(v) => {
-            const next = new URLSearchParams(params);
-            if (v === "ledger") next.delete("tab");
-            else next.set("tab", v);
-            setParams(next, { replace: true });
-          }}
-          options={[
-            { value: "ledger", label: "放行" },
-            { value: "alerts", label: "告警" },
-            { value: "strangers", label: "门口结果" },
-          ]}
-        />
-        {tab === "ledger" && (
-          <>
-            <Segmented
-              value={result}
-              onChange={(v) => setFilter("result", v)}
-              options={[
-                { value: "all", label: "全部" },
-                { value: "grant", label: "放行" },
-                { value: "drop", label: "丢弃" },
-              ]}
-            />
-            <Segmented
-              value={source}
-              onChange={(v) => setFilter("source", v)}
-              options={[
-                { value: "all", label: "来源" },
-                { value: "face_match", label: "刷脸" },
-                { value: "staff_manual", label: "手动" },
-                { value: "schedule", label: "预约" },
-              ]}
-            />
-          </>
-        )}
-      </Toolbar>
+      <div className="dt-toolbar" style={{ marginBottom: 10 }}>
+        <div className="dt-toolbar-left">
+          <Segmented
+            value={tab}
+            onChange={(v) => {
+              const next = new URLSearchParams(params);
+              if (v === "ledger") next.delete("tab");
+              else next.set("tab", v);
+              setParams(next, { replace: true });
+            }}
+            options={[
+              { value: "ledger", label: "放行" },
+              { value: "alerts", label: "告警" },
+              { value: "strangers", label: "门口结果" },
+            ]}
+          />
+          {tab === "ledger" && (
+            <>
+              <Segmented
+                value={result}
+                onChange={(v) => setFilter("result", v)}
+                options={[
+                  { value: "all", label: "全部" },
+                  { value: "grant", label: "放行" },
+                  { value: "drop", label: "丢弃" },
+                ]}
+              />
+              <Segmented
+                value={source}
+                onChange={(v) => setFilter("source", v)}
+                options={[
+                  { value: "all", label: "来源" },
+                  { value: "face_match", label: "刷脸" },
+                  { value: "staff_manual", label: "手动" },
+                  { value: "schedule", label: "预约" },
+                ]}
+              />
+            </>
+          )}
+        </div>
+      </div>
 
       {tab === "alerts" ? (
         <div className="card-list">
@@ -235,81 +292,65 @@ export function AuditPage() {
           )}
         </div>
       ) : (
-      <div className="table-card">
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th>时间</th>
-              <th>来源</th>
-              <th>人员</th>
-              <th>门</th>
-              <th>结果</th>
-            </tr>
-          </thead>
-          <tbody>
-            {items.length === 0 ? (
-              <tr>
-                <td colSpan={5} className="empty-cell">
-                  {loading ? "加载中…" : "暂无流水"}
-                </td>
-              </tr>
-            ) : (
-              items.map((r) => (
-                <tr key={r.id} className="click-row" onClick={() => openRow(r)}>
-                  <td className="muted">{fmtTime(r.created_at)}</td>
-                  <td>{SOURCE_LABEL[r.source] || r.source}</td>
-                  <td>
-                    <span className="strong">{r.display_name || r.user_id || "—"}</span>
-                    {r.user_id ? <div className="sub mono">{r.user_id}</div> : null}
-                  </td>
-                  <td className="mono">{r.door}</td>
-                  <td className={`dec ${r.result}`}>{r.result}</td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
+        <DataTable
+          data={items}
+          columns={columns}
+          storageKey="audit-ledger"
+          globalFilter={q}
+          onGlobalFilterChange={setQ}
+          searchPlaceholder="人员 / 门 / command_id"
+          getRowId={(r) => String(r.id)}
+          onRowClick={(row) => void openRow(row)}
+          empty={loading ? "加载中…" : "暂无流水"}
+        />
       )}
 
-      <Drawer open={!!selected} onOpenChange={(o) => !o && setSelected(null)} title="开门记录">
+      <Drawer
+        open={!!selected}
+        onOpenChange={(o) => !o && setSelected(null)}
+        title="开门记录"
+        subtitle={selected ? SOURCE_LABEL[selected.source] || selected.source : undefined}
+        wide
+      >
         {selected ? (
           <>
-            <div className="drawer-meta">
-              <span className={`dec ${selected.result}`}>{selected.result}</span>
-              <span className="note">{SOURCE_LABEL[selected.source] || selected.source}</span>
-            </div>
-            <dl className="kv">
-              <dt>人员</dt>
-              <dd>
-                {selected.user_id ? (
-                  <Link className="linkish" to={`/people/${selected.user_id}`}>
-                    {selected.display_name || selected.user_id}
-                  </Link>
-                ) : (
-                  "—"
-                )}
-              </dd>
-              <dt>门</dt>
-              <dd className="mono">{selected.door}</dd>
-              <dt>原因</dt>
-              <dd className="mono">{selected.reason}</dd>
-              <dt>command_id</dt>
-              <dd className="mono">{selected.command_id || "—"}</dd>
-              <dt>时间</dt>
-              <dd>{fmtTime(selected.created_at)}</dd>
-            </dl>
+            <DrawerSection title="结果">
+              <div className="drawer-meta" style={{ marginBottom: 0 }}>
+                <span className={`dec ${selected.result}`}>{selected.result}</span>
+              </div>
+              <dl className="drawer-kv" style={{ marginTop: 12 }}>
+                <dt>人员</dt>
+                <dd>
+                  {selected.user_id ? (
+                    <Link className="linkish" to={`/people/${selected.user_id}`}>
+                      {selected.display_name || selected.user_id}
+                    </Link>
+                  ) : (
+                    "—"
+                  )}
+                </dd>
+                <dt>门</dt>
+                <dd className="mono">{selected.door}</dd>
+                <dt>原因</dt>
+                <dd className="mono">{selected.reason}</dd>
+                <dt>command_id</dt>
+                <dd className="mono">{selected.command_id || "—"}</dd>
+                <dt>时间</dt>
+                <dd>{fmtTime(selected.created_at)}</dd>
+              </dl>
+            </DrawerSection>
             {matchHint ? (
-              <div className="card soft" style={{ marginTop: 14 }}>
-                <h4 className="card-title">比对明细</h4>
-                <p className="note">
+              <DrawerSection title="比对明细">
+                <p className="note" style={{ margin: 0 }}>
                   相似度 {matchHint.similarity.toFixed(3)} · {matchHint.decision} · 摄像头{" "}
                   <span className="mono">{matchHint.camera}</span>
                 </p>
                 {matchHint.detail?.reason ? (
-                  <p className="note mono">reason {String(matchHint.detail.reason)}</p>
+                  <p className="note mono" style={{ marginBottom: 0 }}>
+                    reason {String(matchHint.detail.reason)}
+                  </p>
                 ) : null}
-              </div>
+              </DrawerSection>
             ) : null}
           </>
         ) : null}

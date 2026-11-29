@@ -138,6 +138,11 @@ async def lifespan(app: FastAPI):
         per_minute=settings.ai_per_minute,
         per_day=settings.ai_per_day,
     )
+    # 运行时 AI 覆盖（工作台设置页写入 app_kv）
+    try:
+        ai.apply_runtime(store.get_ai_settings())
+    except Exception:
+        pass
     assets = AssetService(store, bus)
     arming = ArmingService(store, bus)
     env = EnvironmentIntent(bus)
@@ -197,6 +202,30 @@ async def lifespan(app: FastAPI):
             return
         if "/rfid/event" in topic:
             await presence.on_rfid_event(payload)
+            return
+        # classroom/<scene>/device/<id>/state — 非 ESPHome 专有设备
+        if topic.startswith("classroom/") and "/device/" in topic and topic.endswith("/state"):
+            parts = topic.split("/")
+            # classroom / scene / device / id / state
+            if len(parts) >= 5:
+                scene_id = parts[1]
+                device_id = parts[3]
+                st = payload if isinstance(payload, dict) else {"raw": payload}
+                online = str(st.get("online", st.get("state", "online"))).lower() not in (
+                    "0",
+                    "false",
+                    "offline",
+                    "down",
+                )
+                store.touch_scene_device(
+                    device_id,
+                    status=st,
+                    online=online,
+                    scene_id=scene_id,
+                    space_id=str(st.get("space_id") or ""),
+                    name=str(st.get("name") or ""),
+                    kind=str(st.get("kind") or "panel"),
+                )
 
     async def on_frigate(payload: dict[str, Any]) -> None:
         """过渡：仍订 frigate person；自有检测并行跑 presence。"""
@@ -331,6 +360,10 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="SmartOffice", version="0.4.0", lifespan=lifespan)
 app.include_router(office_router)
+
+from .http_throttle import HttpThrottleMiddleware
+
+app.add_middleware(HttpThrottleMiddleware, write_per_min=90, read_per_min=300)
 
 # 本地「仅前端」静态页跨端口调 API 时需要 CORS（生产 Ingress 同域可忽略）
 try:
@@ -470,7 +503,12 @@ async def persons(
     """
     store = request.app.state.store
     sc = scope if scope in ("all", "sighted", "credential", "stranger") else "all"
-    rows = store.search_persons(q, scope=sc) if q.strip() else store.list_persons(scope=sc)
+    # 硬上限：禁止无界全表拖进内存
+    rows = (
+        store.search_persons(q, limit=200, scope=sc)
+        if q.strip()
+        else store.list_persons(scope=sc, limit=500)
+    )
     return {"items": [_person_item(p, store) for p in rows], "scope": sc}
 
 

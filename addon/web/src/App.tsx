@@ -8,6 +8,9 @@ import { CapturePage } from "@/pages/CapturePage";
 import { AuditPage } from "@/pages/AuditPage";
 import { SpacesPage } from "@/pages/SpacesPage";
 import { SpaceDetailPage } from "@/pages/SpaceDetailPage";
+import { AssetsPage } from "@/pages/AssetsPage";
+import { SettingsAiPage } from "@/pages/SettingsAiPage";
+import { ScenesPage, SceneDetailPage } from "@/pages/ScenesPage";
 
 function LegacyCaptureRedirect() {
   return <Navigate to="/people" replace />;
@@ -30,7 +33,11 @@ function Workbench() {
         <Route path="/people" element={<PeoplePage />} />
         <Route path="/people/:userId" element={<PersonDetailPage />} />
         <Route path="/people/:userId/capture" element={<CapturePage />} />
+        <Route path="/assets" element={<AssetsPage />} />
         <Route path="/audit" element={<AuditPage />} />
+        <Route path="/scenes" element={<ScenesPage />} />
+        <Route path="/scenes/:sceneId" element={<SceneDetailPage />} />
+        <Route path="/settings/ai" element={<SettingsAiPage />} />
         <Route path="/gallery" element={<Navigate to="/people" replace />} />
         <Route path="/gallery/:userId" element={<LegacyGalleryRedirect />} />
         <Route path="/capture" element={<LegacyCaptureRedirect />} />

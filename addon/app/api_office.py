@@ -345,8 +345,22 @@ async def ack_alert(alert_id: int, request: Request, actor: Actor = Depends(requ
 
 
 @router.get("/api/assets")
-async def list_assets(request: Request, actor: Actor = Depends(require_staff)) -> dict:
-    return {"items": request.app.state.store.list_assets()}
+async def list_assets(
+    request: Request,
+    space_id: str | None = None,
+    status: str | None = None,
+    q: str | None = None,
+    limit: int = 200,
+    actor: Actor = Depends(require_staff),
+) -> dict:
+    return {
+        "items": request.app.state.store.list_assets(
+            limit=min(1000, max(1, limit)),
+            space_id=space_id or None,
+            status=status or None,
+            q=q or None,
+        )
+    }
 
 
 @router.post("/api/assets")
@@ -413,7 +427,127 @@ async def set_visitor(
 @router.get("/api/ai/status")
 async def ai_status(request: Request, actor: Actor = Depends(require_staff)) -> dict:
     ai = request.app.state.ai
-    return {"configured": bool(ai and ai.configured), "model": getattr(ai, "model", "")}
+    runtime = request.app.state.store.get_ai_settings()
+    return {
+        "configured": bool(ai and ai.configured),
+        "model": getattr(ai, "model", ""),
+        "base_url": getattr(ai, "base_url", "") if ai else "",
+        "enabled": bool(getattr(ai, "_enabled", True)) if ai else False,
+        "per_minute": float(getattr(getattr(ai, "bucket", None), "per_minute", 0) or 0) if ai else 0,
+        "per_day": float(getattr(getattr(ai, "bucket", None), "per_day", 0) or 0) if ai else 0,
+        "has_api_key": bool(getattr(ai, "api_key", "")) if ai else False,
+        "runtime": {k: runtime.get(k) for k in ("enabled", "model", "base_url", "per_minute", "per_day") if k in runtime},
+    }
+
+
+class AiSettingsBody(BaseModel):
+    enabled: bool | None = None
+    base_url: str | None = None
+    api_key: str | None = None
+    model: str | None = None
+    per_minute: float | None = Field(default=None, ge=0.5, le=120)
+    per_day: float | None = Field(default=None, ge=1, le=10000)
+
+
+@router.get("/api/ai/settings")
+async def get_ai_settings(request: Request, actor: Actor = Depends(require_staff)) -> dict:
+    return await ai_status(request, actor)
+
+
+@router.put("/api/ai/settings")
+async def put_ai_settings(
+    body: AiSettingsBody, request: Request, actor: Actor = Depends(require_staff)
+) -> dict:
+    if not actor.is_admin and actor.kind != "dev":
+        raise HTTPException(403, "admin_required")
+    patch = body.model_dump(exclude_none=True)
+    # 空 api_key 表示不改；显式 "-" 清空
+    if "api_key" in patch and patch["api_key"] == "":
+        patch.pop("api_key")
+    if patch.get("api_key") == "-":
+        patch["api_key"] = ""
+    saved = request.app.state.store.set_ai_settings(patch)
+    ai = request.app.state.ai
+    if ai:
+        ai.apply_runtime(saved)
+    return await ai_status(request, actor)
+
+
+class SceneDeviceBody(BaseModel):
+    id: str
+    scene_id: str = ""
+    space_id: str = ""
+    name: str = ""
+    kind: str = Field(default="panel", pattern="^(panel|controller|sensor|custom)$")
+    protocol: str = Field(default="mqtt", pattern="^(mqtt|http)$")
+
+
+class DeviceHeartbeatBody(BaseModel):
+    status: dict[str, Any] = Field(default_factory=dict)
+    online: bool = True
+    scene_id: str = ""
+    space_id: str = ""
+    name: str = ""
+    kind: str = ""
+
+
+@router.get("/api/devices")
+async def list_devices(
+    request: Request,
+    scene_id: str | None = None,
+    space_id: str | None = None,
+    limit: int = 200,
+    actor: Actor = Depends(require_staff),
+) -> dict:
+    store = request.app.state.store
+    # 先批量标离线，禁止轮询时逐条写
+    store.mark_devices_stale(stale_after_sec=120.0)
+    return {
+        "items": store.list_scene_devices(
+            scene_id=scene_id or None,
+            space_id=space_id or None,
+            limit=min(500, max(1, limit)),
+        )
+    }
+
+
+@router.post("/api/devices")
+async def upsert_device(
+    body: SceneDeviceBody, request: Request, actor: Actor = Depends(require_staff)
+) -> dict:
+    did = body.id.strip()
+    if not did:
+        raise HTTPException(400, "id_required")
+    return request.app.state.store.upsert_scene_device(
+        did,
+        scene_id=body.scene_id,
+        space_id=body.space_id,
+        name=body.name,
+        kind=body.kind,
+        protocol=body.protocol,
+    )
+
+
+@router.delete("/api/devices/{device_id}")
+async def delete_device(device_id: str, request: Request, actor: Actor = Depends(require_staff)) -> dict:
+    request.app.state.store.delete_scene_device(device_id)
+    return {"ok": True}
+
+
+@router.post("/api/devices/{device_id}/heartbeat")
+async def device_heartbeat(
+    device_id: str, body: DeviceHeartbeatBody, request: Request, actor: Actor = Depends(require_staff)
+) -> dict:
+    """HTTP 心跳入口（MQTT 路径见 bus classroom/+/device/+/state）。"""
+    return request.app.state.store.touch_scene_device(
+        device_id.strip(),
+        status=body.status,
+        online=body.online,
+        scene_id=body.scene_id,
+        space_id=body.space_id,
+        name=body.name,
+        kind=body.kind,
+    )
 
 
 class ExplainSpaceBody(BaseModel):
@@ -543,18 +677,19 @@ async def transcribe(
 @router.post("/api/ai/assist")
 async def assist(body: AssistBody, request: Request, actor: Actor = Depends(require_staff)) -> dict:
     store = request.app.state.store
+    # 助理上下文只用有界查询，禁止 dashboard 大扫 + 全空间遍历拼长文
     office = store.dashboard().get("office") or {}
-    spaces = store.list_spaces()
+    spaces = store.list_spaces()[:12]
     alerts = store.list_alerts(limit=8, acked=False)
     windows = store.next_policy_windows(limit=5)
     lines = [
         f"待处理告警 {office.get('open_alerts', 0)}",
         f"有人空间 {office.get('occupied_spaces', 0)}",
         f"布防空间 {office.get('armed_spaces', 0)}",
-        "空间: " + ", ".join(f"{s['id']}(人≈{s['person_count']:.1f},armed={s['armed']})" for s in spaces[:12]),
+        "空间: " + ", ".join(f"{s['id']}(人≈{s['person_count']:.1f},armed={s['armed']})" for s in spaces),
         "告警: " + "; ".join(f"{a['kind']}:{a['title']}" for a in alerts[:5]),
         "窗口: " + "; ".join(f"{w['space_id']} {w['subject_id']}" for w in windows[:5]),
-    ]
+    )
     context = "\n".join(lines)
     ai = request.app.state.ai
     if not ai:
