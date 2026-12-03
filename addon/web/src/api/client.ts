@@ -84,11 +84,13 @@ export type Dashboard = {
   persons: {
     total: number;
     enabled_door: number;
+    incomplete?: number;
     sighted?: number;
     strangers?: number;
     credential_only?: number;
     visits_h24?: number;
     by_status: Record<string, number>;
+    by_kind?: Record<string, number>;
     pending_recollect: { user_id: string; display_name: string; face_status: string; updated_at: number }[];
   };
   access: {
@@ -159,7 +161,36 @@ export type AssetRow = {
   space_id: string;
   custodian: string;
   status: string;
+  category?: string;
+  serial?: string;
   updated_at: number;
+};
+
+export type AssetEvent = {
+  id: number;
+  tag_id: string;
+  action: string;
+  actor: string;
+  detail: Record<string, unknown>;
+  created_at: number;
+};
+
+export type ActivityRow = {
+  id: string;
+  kind: "access" | "alert" | "asset" | string;
+  actor: string;
+  actor_id?: string | null;
+  action: string;
+  object: string;
+  object_ref?: string;
+  result: string;
+  reason?: string;
+  command_id?: string | null;
+  space_id?: string;
+  detail?: Record<string, unknown>;
+  created_at: number;
+  alert_id?: number;
+  tag_id?: string;
 };
 
 export type AiStatus = {
@@ -237,12 +268,13 @@ export const api = {
   health: () => json<Health>("/healthz"),
   stats: () => json<Dashboard>("/api/stats"),
   searchPersons: (q: string) => json<{ items: Person[] }>(`/api/persons/search?q=${encodeURIComponent(q)}`),
-  listPersons: (q = "", scope = "all") => {
+  listPersons: (q = "", scope = "all", personKind = "all") => {
     const qs = new URLSearchParams();
     if (q) qs.set("q", q);
     if (scope && scope !== "all") qs.set("scope", scope);
+    if (personKind && personKind !== "all") qs.set("person_kind", personKind);
     const s = qs.toString();
-    return json<{ items: Person[]; scope?: string }>(`/api/persons${s ? `?${s}` : ""}`);
+    return json<{ items: Person[]; scope?: string; person_kind?: string }>(`/api/persons${s ? `?${s}` : ""}`);
   },
   personDetail: (uid: string) => json<PersonDetail>(`/api/persons/${encodeURIComponent(uid)}`),
   createPerson: (body: {
@@ -441,11 +473,12 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     }),
-  listAssets: (opts?: { q?: string; space_id?: string; status?: string; limit?: number }) => {
+  listAssets: (opts?: { q?: string; space_id?: string; status?: string; category?: string; limit?: number }) => {
     const qs = new URLSearchParams();
     if (opts?.q) qs.set("q", opts.q);
     if (opts?.space_id) qs.set("space_id", opts.space_id);
     if (opts?.status) qs.set("status", opts.status);
+    if (opts?.category) qs.set("category", opts.category);
     if (opts?.limit) qs.set("limit", String(opts.limit));
     const s = qs.toString();
     return json<{ items: AssetRow[] }>(`/api/assets${s ? `?${s}` : ""}`);
@@ -456,6 +489,8 @@ export const api = {
     space_id?: string;
     custodian?: string;
     status?: string;
+    category?: string;
+    serial?: string;
   }) =>
     json<AssetRow>("/api/assets", {
       method: "POST",
@@ -464,12 +499,23 @@ export const api = {
     }),
   deleteAsset: (tag_id: string) =>
     json<{ ok: boolean }>(`/api/assets/${encodeURIComponent(tag_id)}`, { method: "DELETE" }),
+  assetEvents: (tag_id: string, limit = 40) =>
+    json<{ items: AssetEvent[] }>(
+      `/api/assets/${encodeURIComponent(tag_id)}/events?limit=${limit}`,
+    ),
   publishAllowlist: (room: string, force_empty = false) =>
     json<{ ok: boolean; rev?: number; tags?: string[]; reason?: string }>("/api/assets/publish-allowlist", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ room, force_empty }),
     }),
+  activity: (opts?: { kind?: string; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (opts?.kind) qs.set("kind", opts.kind);
+    if (opts?.limit) qs.set("limit", String(opts.limit));
+    const s = qs.toString();
+    return json<{ items: ActivityRow[]; kind?: string }>(`/api/activity${s ? `?${s}` : ""}`);
+  },
   listDevices: (opts?: { scene_id?: string; space_id?: string; limit?: number }) => {
     const qs = new URLSearchParams();
     if (opts?.scene_id) qs.set("scene_id", opts.scene_id);

@@ -49,13 +49,9 @@ export function CreatePersonDrawer({ open, onOpenChange, onCreated }: Props) {
       });
       if (files.length) {
         const up = await api.uploadPersonPhotos(p.user_id, files);
-        toast.push(
-          up.rejected?.length
-            ? `已建档 · 入库 ${up.added} 张，${up.rejected.length} 张未通过`
-            : `已建档并入库 ${up.added} 张人脸`,
-        );
+        toast.push(up.rejected?.length ? `入库 ${up.added}，未通过 ${up.rejected.length}` : `入库 ${up.added}`);
       } else {
-        toast.push("已建档 · 可稍后上传照片或现场采集");
+        toast.push("已建档");
       }
       reset();
       onOpenChange(false);
@@ -83,25 +79,16 @@ export function CreatePersonDrawer({ open, onOpenChange, onCreated }: Props) {
             取消
           </button>
           <button type="button" className="btn primary" disabled={busy} onClick={submit}>
-            {busy ? "保存中…" : "保存"}
+            {busy ? "…" : "保存"}
           </button>
         </>
       }
     >
-      <DrawerSection title="基本信息">
-        <p className="note" style={{ marginTop: 0 }}>
-          未进过办公室也可先建档。预约平台录入只是凭证，与造访分开。
-        </p>
+      <DrawerSection title="基本">
         <label className="field" htmlFor="cp-name">
-          姓名 *
+          姓名
         </label>
-        <input
-          id="cp-name"
-          className="input"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          placeholder="显示名"
-        />
+        <input id="cp-name" className="input" value={name} onChange={(e) => setName(e.target.value)} />
         <label className="field" htmlFor="cp-kind">
           身份
         </label>
@@ -111,34 +98,28 @@ export function CreatePersonDrawer({ open, onOpenChange, onCreated }: Props) {
           <option value="visitor">访客</option>
         </select>
         <label className="field" htmlFor="cp-uid">
-          user_id（可选）
+          ID
         </label>
-        <input
-          id="cp-uid"
-          className="input"
-          value={userId}
-          onChange={(e) => setUserId(e.target.value)}
-          placeholder="空则自动生成；可填预约平台 ID 便于关联"
-        />
+        <input id="cp-uid" className="input" value={userId} onChange={(e) => setUserId(e.target.value)} />
       </DrawerSection>
-      <DrawerSection title="联系与备注">
+      <DrawerSection title="联系">
         <label className="field" htmlFor="cp-phone">
-          电话（可选）
+          电话
         </label>
         <input id="cp-phone" className="input" value={phone} onChange={(e) => setPhone(e.target.value)} />
         <label className="field" htmlFor="cp-notes">
           备注
         </label>
-        <textarea
-          id="cp-notes"
-          className="input"
-          rows={3}
-          value={notes}
-          onChange={(e) => setNotes(e.target.value)}
-          placeholder="用途说明、授权范围等"
-        />
+        <textarea id="cp-notes" className="input" rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />
       </DrawerSection>
-      <DrawerSection title="人脸照片">
+      <DrawerSection
+        title="照片"
+        action={
+          <button type="button" className="btn icon ghost" title="选择照片" aria-label="选择照片" onClick={() => fileRef.current?.click()}>
+            <Upload size={16} />
+          </button>
+        }
+      >
         <input
           ref={fileRef}
           type="file"
@@ -147,11 +128,8 @@ export function CreatePersonDrawer({ open, onOpenChange, onCreated }: Props) {
           hidden
           onChange={(e) => setFiles(Array.from(e.target.files || []).slice(0, 12))}
         />
-        <button type="button" className="btn" onClick={() => fileRef.current?.click()}>
-          <Upload size={16} /> {files.length ? `已选 ${files.length} 张` : "从相册选择"}
-        </button>
         {files.length > 0 ? (
-          <ul className="mini-list" style={{ marginTop: 8 }}>
+          <ul className="mini-list">
             {files.map((f) => (
               <li key={f.name + f.size}>
                 <span className="note">{f.name}</span>
@@ -159,9 +137,7 @@ export function CreatePersonDrawer({ open, onOpenChange, onCreated }: Props) {
             ))}
           </ul>
         ) : (
-          <p className="note" style={{ marginBottom: 0 }}>
-            可稍后现场采集
-          </p>
+          <span className="muted">未选择</span>
         )}
       </DrawerSection>
     </Drawer>

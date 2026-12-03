@@ -27,7 +27,6 @@ export function CapturePage({ allowPicker = false }: Props) {
   const [thumbs, setThumbs] = useState<(string | null)[]>([]);
   const [hint, setHint] = useState("准备摄像头…");
   const [hintOk, setHintOk] = useState<boolean | null>(null);
-  const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [nameDraft, setNameDraft] = useState("");
   const [aiOk, setAiOk] = useState(false);
@@ -132,14 +131,13 @@ export function CapturePage({ allowPicker = false }: Props) {
       setHint(j.hint || j.reason || "请调整");
       setHintOk(false);
     }
-    setReason(j.reason || "");
     if (j.done) {
       stopLoop(false);
       sessionRef.current = null;
       setSessionId(null);
-      setHint(`采集完成：${j.face_status || "accepted"} · 可让学生去门口试刷`);
+      setHint("采集完成");
       setHintOk(true);
-      toast.push("✓ 已录入底库");
+      toast.push("已录入");
       setSelected((s) => (s ? { ...s, face_status: j.face_status || "accepted" } : s));
     }
   }, [stopLoop, toast]);
@@ -188,12 +186,14 @@ export function CapturePage({ allowPicker = false }: Props) {
           <button type="button" className="btn ghost" onClick={() => navigate(backTo)}>
             <ArrowLeft size={16} /> 返回
           </button>
-          <h1 style={{ marginTop: 10 }}>采集</h1>
-          <p>
-            {selected
-              ? `${selected.display_name || selected.user_id} · 仅摄像头实时采集`
-              : "仅摄像头实时采集 · 开始后自动质检送帧"}
-          </p>
+          <h1 style={{ marginTop: 10 }}>
+            采集
+            {selected ? (
+              <span className="muted" style={{ fontSize: "0.85rem", fontWeight: 500, marginLeft: 10 }}>
+                {selected.display_name || selected.user_id}
+              </span>
+            ) : null}
+          </h1>
         </div>
       </div>
 
@@ -291,11 +291,6 @@ export function CapturePage({ allowPicker = false }: Props) {
               <div className={`hint${hintOk === true ? " ok" : hintOk === false ? " bad" : ""}`}>
                 {hint}
               </div>
-              {reason ? (
-                <p className="note" style={{ marginTop: 8 }}>
-                  原因码 <code style={{ fontFamily: "var(--mono)" }}>{reason}</code>
-                </p>
-              ) : null}
             </div>
             <div className="actions" style={{ marginTop: 14 }}>
               <button
@@ -303,24 +298,21 @@ export function CapturePage({ allowPicker = false }: Props) {
                 className="btn primary"
                 disabled={!selected || !!sessionId || busy}
                 onClick={onStart}
+                title="开始"
               >
-                <Play size={16} /> 开始会话
+                <Play size={16} />
+                <span className="btn-label">开始</span>
               </button>
-              <button type="button" className="btn danger" disabled={!sessionId} onClick={onStop}>
-                <Square size={16} /> 结束
+              <button type="button" className="btn danger" disabled={!sessionId} onClick={onStop} title="结束">
+                <Square size={16} />
+                <span className="btn-label">结束</span>
               </button>
-            </div>
-            <p className="note" style={{ marginTop: 12 }}>
-              不提供相册上传。让学生站好即可。
               {routeUserId ? (
-                <>
-                  {" "}
-                  <Link className="linkish" to={`/people/${routeUserId}`}>
-                    回档案
-                  </Link>
-                </>
+                <Link className="btn ghost" to={`/people/${routeUserId}`}>
+                  档案
+                </Link>
               ) : null}
-            </p>
+            </div>
           </div>
           <div className="card">
             <div className="field">合格帧</div>

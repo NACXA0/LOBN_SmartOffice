@@ -106,18 +106,26 @@ export function PersonDetailPage() {
             <ArrowLeft size={16} /> 人员
           </button>
           <h1 style={{ marginTop: 10 }}>{detail?.display_name || userId}</h1>
-          <p>
-            {isStranger
-              ? "监控自动建档 · 可关联正式身份或标记忽略"
-              : "档案 / 相册入库 / 现场采集 · 凭证与造访分开"}
-          </p>
         </div>
         <div className="row-gap">
-          <button type="button" className="btn" disabled={uploading} onClick={() => fileRef.current?.click()}>
-            <Upload size={16} /> {uploading ? "上传中…" : "上传照片"}
+          <button
+            type="button"
+            className="btn icon"
+            disabled={uploading}
+            onClick={() => fileRef.current?.click()}
+            title="上传"
+            aria-label="上传"
+          >
+            <Upload size={16} />
           </button>
-          <button type="button" className="btn primary" onClick={() => navigate(`/people/${userId}/capture`)}>
-            <Camera size={16} /> 现场采集
+          <button
+            type="button"
+            className="btn primary"
+            onClick={() => navigate(`/people/${userId}/capture`)}
+            title="采集"
+          >
+            <Camera size={16} />
+            <span className="btn-label">采集</span>
           </button>
         </div>
       </div>
@@ -199,7 +207,7 @@ export function PersonDetailPage() {
             onCheckedChange={async (on) => {
               try {
                 await api.patchPerson(userId, { ignored: on });
-                toast.push(on ? "已忽略（再识别不告警）" : "已取消忽略");
+                toast.push(on ? "已忽略" : "已取消忽略");
                 load();
               } catch {
                 toast.push("操作失败");
@@ -215,15 +223,15 @@ export function PersonDetailPage() {
         <div className="card">
           <h3 className="card-title">
             <Link2 size={16} style={{ verticalAlign: -2, marginRight: 6 }} />
-            关联正式身份
+            关联
           </h3>
-          <p className="note">与预约平台或已有人员是同一人时，填入其 user_id 合并档案与造访。</p>
           <div className="actions" style={{ marginTop: 10 }}>
             <input
               className="input"
-              placeholder="目标 user_id"
+              placeholder="目标 ID"
               value={linkTarget}
               onChange={(e) => setLinkTarget(e.target.value)}
+              aria-label="目标 ID"
             />
             <button
               type="button"
@@ -253,10 +261,6 @@ export function PersonDetailPage() {
           </h3>
           {detail ? <StatusBadge status={detail.face_status} /> : null}
         </div>
-        <p className="note">
-          每张图都是可见参考点（对齐 FaceID 相册入库）。上限约 20 张；可删单张。验证{" "}
-          {detail?.verify_ok_count ?? 0} · 失败连击 {detail?.verify_fail_streak ?? 0}
-        </p>
         <div className="thumbs" style={{ marginTop: 10 }}>
           {photos.map((ph) => (
             <div className="slot filled" key={ph.id} style={{ position: "relative" }}>
@@ -270,12 +274,13 @@ export function PersonDetailPage() {
               <button
                 type="button"
                 className="icon-btn"
-                title="删除此参考图"
+                title="删除"
+                aria-label="删除"
                 style={{ position: "absolute", top: 4, right: 4 }}
                 onClick={async () => {
                   try {
                     await api.deletePersonPhoto(userId, ph.id);
-                    toast.push("已删除参考图");
+                    toast.push("已删除");
                     load();
                   } catch {
                     toast.push("删除失败");
@@ -286,26 +291,26 @@ export function PersonDetailPage() {
               </button>
             </div>
           ))}
-          {!photos.length ? <p className="note">尚无参考图 — 上传照片或现场采集</p> : null}
+          {!photos.length ? <p className="muted">暂无照片</p> : null}
         </div>
         <div className="actions" style={{ marginTop: 14 }}>
-          <button type="button" className="btn" disabled={uploading} onClick={() => fileRef.current?.click()}>
-            <Upload size={16} /> 上传照片
+          <button type="button" className="btn icon" disabled={uploading} onClick={() => fileRef.current?.click()} title="上传" aria-label="上传">
+            <Upload size={16} />
           </button>
           <Link className="btn primary" to={`/people/${userId}/capture`}>
-            <Camera size={16} /> 现场采集
+            <Camera size={16} />
+            <span className="btn-label">采集</span>
           </Link>
           <button type="button" className="btn danger" onClick={() => setPendingDelete(true)}>
-            删除人员
+            删除
           </button>
         </div>
       </div>
 
       <div className="card">
-        <h3 className="card-title">造访记录</h3>
-        <p className="note">监控识别到才记；手工建档或预约录入本身不算造访。</p>
+        <h3 className="card-title">到访</h3>
         {visits.length === 0 ? (
-          <p className="note">尚无造访</p>
+          <p className="muted">暂无</p>
         ) : (
           <div className="table-card flat">
             <table className="data-table">
@@ -335,7 +340,7 @@ export function PersonDetailPage() {
       <div className="card">
         <h3 className="card-title">最近比对</h3>
         {matches.length === 0 ? (
-          <p className="note">暂无比对记录</p>
+          <p className="muted">暂无</p>
         ) : (
           <div className="table-card flat">
             <table className="data-table">

@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { type ColumnDef } from "@tanstack/react-table";
-import { MonitorSmartphone, Plus, RefreshCw } from "lucide-react";
+import { Flame, MonitorSmartphone, Plus, Trash2 } from "lucide-react";
 import { api, type SceneDevice, type SceneSummary } from "@/api/client";
 import { DataTable } from "@/components/ui/DataTable";
 import { Drawer, DrawerSection } from "@/components/ui/Drawer";
+import { PagePulse } from "@/components/ui/PagePulse";
 import { useToast } from "@/components/ui/Toast";
 import { throttle } from "@/lib/debounce";
 
@@ -38,17 +39,14 @@ export function ScenesPage() {
   return (
     <div className="page">
       <div className="page-head">
-        <div>
-          <h1>场景</h1>
-          <p>通用注册表上的透镜 · 教室专有设备在此监控（非 ESPHome）</p>
-        </div>
-        <button type="button" className="btn ghost" onClick={load} disabled={loading}>
-          <RefreshCw size={16} /> 刷新
-        </button>
+        <h1>消防教室</h1>
       </div>
 
       {items.length === 0 ? (
-        <p className="muted">{loading ? "加载中…" : "暂无场景 — API 可 POST /api/scenes 绑定空间"}</p>
+        <div className="dt-empty page-empty">
+          <Flame size={32} strokeWidth={1.5} />
+          <span>{loading ? "加载中" : "暂无消防教室"}</span>
+        </div>
       ) : (
         <div className="card-list">
           {items.map((sc) => (
@@ -58,11 +56,14 @@ export function ScenesPage() {
               className="space-card"
               onClick={() => navigate(`/scenes/${sc.id}`)}
             >
+              <div className="space-card-ico">
+                <Flame size={20} />
+              </div>
               <div className="space-card-body">
                 <div className="space-card-title">{sc.name || sc.id}</div>
                 <div className="muted">
-                  {sc.kind} · {sc.space_ids?.length || 0} 空间 · {sc.enabled ? "启用" : "停用"}
-                  {sc.adapter ? ` · 适配器 ${sc.adapter}` : ""}
+                  {(sc.space_ids?.length || 0)} 空间
+                  {sc.enabled ? "" : " · 停用"}
                 </div>
               </div>
             </button>
@@ -80,10 +81,12 @@ export function SceneDetailPage() {
   const [devices, setDevices] = useState<SceneDevice[]>([]);
   const [selected, setSelected] = useState<SceneDevice | null>(null);
   const [creating, setCreating] = useState(false);
+  const [loading, setLoading] = useState(false);
   const [form, setForm] = useState({ id: "", name: "", kind: "panel", space_id: "" });
 
   const load = useCallback(async () => {
     if (!sceneId) return;
+    setLoading(true);
     try {
       const [sc, dev] = await Promise.all([
         api.sceneDetail(sceneId),
@@ -93,6 +96,8 @@ export function SceneDetailPage() {
       setDevices(dev.items || []);
     } catch (e) {
       toast.push(String(e instanceof Error ? e.message : e));
+    } finally {
+      setLoading(false);
     }
   }, [sceneId, toast]);
 
@@ -105,13 +110,17 @@ export function SceneDetailPage() {
     return () => window.clearInterval(t);
   }, [load]);
 
+  const onlineN = devices.filter((d) => d.online).length;
+  const offlineN = devices.length - onlineN;
+
   const columns = useMemo<ColumnDef<SceneDevice, unknown>[]>(
     () => [
       {
         id: "name",
         accessorKey: "name",
         header: "设备",
-        size: 140,
+        size: 160,
+        enableSorting: true,
         cell: ({ row }) => (
           <span className="strong">
             <MonitorSmartphone size={14} style={{ marginRight: 6, verticalAlign: -2 }} />
@@ -119,12 +128,13 @@ export function SceneDetailPage() {
           </span>
         ),
       },
-      { id: "kind", accessorKey: "kind", header: "类型", size: 90 },
+      { id: "kind", accessorKey: "kind", header: "类型", size: 100, enableSorting: true },
       {
         id: "online",
         accessorKey: "online",
-        header: "在线",
-        size: 72,
+        header: "状态",
+        size: 90,
+        enableSorting: true,
         cell: ({ row }) => (
           <span className={row.original.online ? "dec grant" : "dec drop"}>
             {row.original.online ? "在线" : "离线"}
@@ -133,8 +143,9 @@ export function SceneDetailPage() {
       },
       {
         id: "status",
-        header: "状态摘要",
+        header: "摘要",
         size: 200,
+        enableSorting: false,
         accessorFn: (d) => JSON.stringify(d.status || {}),
         cell: ({ row }) => {
           const s = row.original.status || {};
@@ -146,7 +157,8 @@ export function SceneDetailPage() {
         id: "last_seen_at",
         accessorKey: "last_seen_at",
         header: "心跳",
-        size: 150,
+        size: 160,
+        enableSorting: true,
         cell: ({ row }) => <span className="muted">{fmtTime(row.original.last_seen_at)}</span>,
       },
     ],
@@ -176,7 +188,7 @@ export function SceneDetailPage() {
     }
   }
 
-  const spaces = ((detail?.spaces as { id: string; name?: string }[]) || []);
+  const spaces = (detail?.spaces as { id: string; name?: string }[]) || [];
 
   return (
     <div className="page">
@@ -184,44 +196,73 @@ export function SceneDetailPage() {
         <div>
           <p className="crumb">
             <Link to="/scenes" className="linkish">
-              场景
+              消防教室
             </Link>
             <span className="muted"> / </span>
           </p>
           <h1>{String(detail?.name || sceneId)}</h1>
-          <p>
-            教室专有智能设备状态（屏/控制器）· MQTT{" "}
-            <span className="mono">classroom/{sceneId}/device/&lt;id&gt;/state</span>
-          </p>
         </div>
-        <button type="button" className="btn primary" onClick={() => setCreating(true)}>
-          <Plus size={16} /> 登记设备
+        <button type="button" className="btn primary" onClick={() => setCreating(true)} title="登记设备">
+          <Plus size={16} />
+          <span className="btn-label">设备</span>
         </button>
       </div>
 
-      {spaces.length > 0 ? (
-        <div className="chip-row" style={{ marginBottom: 12 }}>
-          {spaces.map((s) => (
-            <Link key={s.id} className="pill" to={`/spaces/${s.id}`}>
-              {s.name || s.id}
-            </Link>
-          ))}
-        </div>
-      ) : null}
+      <PagePulse
+        storageKey={`scene-${sceneId}`}
+        metrics={[
+          { id: "all", label: "设备", value: devices.length },
+          { id: "on", label: "在线", value: onlineN, tone: "ok" },
+          {
+            id: "off",
+            label: "离线",
+            value: offlineN,
+            tone: offlineN > 0 ? "warn" : "muted",
+          },
+          { id: "spaces", label: "空间", value: spaces.length },
+        ]}
+        actions={
+          <button type="button" className="btn primary" onClick={() => setCreating(true)}>
+            <Plus size={15} /> 登记
+          </button>
+        }
+      >
+        {spaces.length > 0 ? (
+          <div className="chip-row">
+            {spaces.map((s) => (
+              <Link key={s.id} className="pill" to={`/spaces/${s.id}`}>
+                {s.name || s.id}
+              </Link>
+            ))}
+          </div>
+        ) : null}
+      </PagePulse>
 
       <DataTable
         data={devices}
         columns={columns}
         storageKey={`scene-devices-${sceneId}`}
-        searchPlaceholder="设备名 / ID"
+        searchPlaceholder="设备"
         getRowId={(d) => d.id}
         onRowClick={setSelected}
-        empty="暂无设备 — 消防教室屏等非 ESPHome 设备在此登记并收心跳"
-        toolbarRight={
-          <button type="button" className="btn ghost" onClick={load}>
-            <RefreshCw size={15} /> 刷新
+        loading={loading}
+        onRefresh={load}
+        refreshing={loading}
+        empty="暂无设备"
+        rowActions={(d) => (
+          <button
+            type="button"
+            className="btn icon ghost"
+            title="删除"
+            aria-label="删除"
+            onClick={async () => {
+              await api.deleteDevice(d.id);
+              load();
+            }}
+          >
+            <Trash2 size={15} />
           </button>
-        }
+        )}
       />
 
       <Drawer
@@ -234,14 +275,16 @@ export function SceneDetailPage() {
           selected ? (
             <button
               type="button"
-              className="btn danger"
+              className="btn icon danger"
+              title="删除"
+              aria-label="删除"
               onClick={async () => {
                 await api.deleteDevice(selected.id);
                 setSelected(null);
                 load();
               }}
             >
-              删除登记
+              <Trash2 size={16} />
             </button>
           ) : null
         }
@@ -260,7 +303,7 @@ export function SceneDetailPage() {
                 <dd>{fmtTime(selected.last_seen_at)}</dd>
               </dl>
             </DrawerSection>
-            <DrawerSection title="状态 JSON">
+            <DrawerSection title="状态">
               <pre className="code-block">{JSON.stringify(selected.status || {}, null, 2)}</pre>
             </DrawerSection>
           </>
@@ -270,7 +313,7 @@ export function SceneDetailPage() {
       <Drawer
         open={creating}
         onOpenChange={setCreating}
-        title="登记教室设备"
+        title="登记设备"
         footer={
           <>
             <button type="button" className="btn" onClick={() => setCreating(false)}>
@@ -282,30 +325,51 @@ export function SceneDetailPage() {
           </>
         }
       >
-        <DrawerSection title="非 ESPHome">
-          <p className="note" style={{ marginTop: 0 }}>
-            门控/RFID 仍走 HA·ESPHome；此处只登记教室智能屏等专有设备。
-          </p>
-          <label className="field">设备 ID</label>
+        {/* 智能屏等非 ESPHome 设备；门控仍走 HA */}
+        <DrawerSection title="设备">
+          <label className="field">ID</label>
           <input className="input" value={form.id} onChange={(e) => setForm({ ...form, id: e.target.value })} />
           <label className="field">名称</label>
           <input className="input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
           <label className="field">类型</label>
-          <select className="input" value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value })}>
-            <option value="panel">智能屏</option>
-            <option value="controller">控制器</option>
-            <option value="sensor">传感</option>
-            <option value="custom">自定义</option>
-          </select>
-          <label className="field">绑定空间</label>
-          <select className="input" value={form.space_id} onChange={(e) => setForm({ ...form, space_id: e.target.value })}>
-            <option value="">（场景级）</option>
-            {spaces.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name || s.id}
-              </option>
+          <div className="choice-chips">
+            {[
+              { value: "panel", label: "智能屏" },
+              { value: "controller", label: "控制器" },
+              { value: "sensor", label: "传感" },
+              { value: "custom", label: "自定义" },
+            ].map((o) => (
+              <button
+                key={o.value}
+                type="button"
+                className={`choice-chip${form.kind === o.value ? " active" : ""}`}
+                onClick={() => setForm({ ...form, kind: o.value })}
+              >
+                {o.label}
+              </button>
             ))}
-          </select>
+          </div>
+          <label className="field">空间</label>
+          {/* ≤7：chip；>7 时仍用短列表按钮，避免原生 select */}
+          <div className="choice-chips">
+            <button
+              type="button"
+              className={`choice-chip${!form.space_id ? " active" : ""}`}
+              onClick={() => setForm({ ...form, space_id: "" })}
+            >
+              全部
+            </button>
+            {spaces.slice(0, 7).map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                className={`choice-chip${form.space_id === s.id ? " active" : ""}`}
+                onClick={() => setForm({ ...form, space_id: s.id })}
+              >
+                {s.name || s.id}
+              </button>
+            ))}
+          </div>
         </DrawerSection>
       </Drawer>
     </div>

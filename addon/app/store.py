@@ -123,8 +123,20 @@ CREATE TABLE IF NOT EXISTS assets (
   space_id TEXT NOT NULL DEFAULT '',
   custodian TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'active',
+  category TEXT NOT NULL DEFAULT '',
+  serial TEXT NOT NULL DEFAULT '',
   updated_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS asset_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  tag_id TEXT NOT NULL DEFAULT '',
+  action TEXT NOT NULL DEFAULT '',
+  actor TEXT NOT NULL DEFAULT '',
+  detail TEXT,
+  created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_asset_events_tag ON asset_events(tag_id);
+CREATE INDEX IF NOT EXISTS idx_asset_events_created ON asset_events(created_at);
 CREATE TABLE IF NOT EXISTS policy_windows (
   id TEXT PRIMARY KEY,
   space_id TEXT NOT NULL,
@@ -343,6 +355,26 @@ class GalleryStore:
         )
         self._conn.execute("CREATE INDEX IF NOT EXISTS idx_scene_devices_scene ON scene_devices(scene_id)")
 
+        asset_cols = {str(r[1]) for r in self._conn.execute("PRAGMA table_info(assets)").fetchall()}
+        if "category" not in asset_cols:
+            self._conn.execute("ALTER TABLE assets ADD COLUMN category TEXT NOT NULL DEFAULT ''")
+        if "serial" not in asset_cols:
+            self._conn.execute("ALTER TABLE assets ADD COLUMN serial TEXT NOT NULL DEFAULT ''")
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS asset_events (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              tag_id TEXT NOT NULL DEFAULT '',
+              action TEXT NOT NULL DEFAULT '',
+              actor TEXT NOT NULL DEFAULT '',
+              detail TEXT,
+              created_at REAL NOT NULL
+            )
+            """
+        )
+        self._conn.execute("CREATE INDEX IF NOT EXISTS idx_asset_events_tag ON asset_events(tag_id)")
+        self._conn.execute("CREATE INDEX IF NOT EXISTS idx_asset_events_created ON asset_events(created_at)")
+
     def _invalidate_cache(self) -> None:
         self._dash_cache = None
         self._dash_cache_at = 0.0
@@ -449,43 +481,68 @@ class GalleryStore:
             return None
         return self._person_from_row(r)
 
-    def list_persons(self, *, scope: str = "all", limit: int | None = 500) -> list[PersonRow]:
-        """scope: all|sighted|credential|stranger — credential=仅预约凭证未造访。默认上限防全表拖垮。"""
-        where = ""
+    def list_persons(
+        self,
+        *,
+        scope: str = "all",
+        person_kind: str | None = None,
+        limit: int | None = 500,
+    ) -> list[PersonRow]:
+        """scope: all|sighted|credential|stranger — credential=仅预约凭证未造访。
+        person_kind: staff|student|visitor|stranger，SQL WHERE，默认上限防全表拖垮。
+        """
+        clauses: list[str] = []
+        args: list[Any] = []
         if scope == "sighted":
-            where = "WHERE sighted=1 OR visit_count>0"
+            clauses.append("(sighted=1 OR visit_count>0)")
         elif scope == "credential":
-            where = "WHERE (sighted=0 OR sighted IS NULL) AND visit_count=0 AND person_kind!='stranger'"
+            clauses.append("(sighted=0 OR sighted IS NULL) AND visit_count=0 AND person_kind!='stranger'")
         elif scope == "stranger":
-            where = "WHERE person_kind='stranger'"
-        sql = f"SELECT * FROM persons {where} ORDER BY COALESCE(last_seen_at, updated_at) DESC"
+            clauses.append("person_kind='stranger'")
+        if person_kind and person_kind.strip():
+            clauses.append("person_kind=?")
+            args.append(person_kind.strip())
+        where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
         cap = 2000 if limit is None else max(1, min(int(limit), 2000))
-        sql += f" LIMIT {cap}"
-        rows = self._conn.execute(sql).fetchall()
+        sql = f"SELECT * FROM persons {where} ORDER BY COALESCE(last_seen_at, updated_at) DESC LIMIT ?"
+        args.append(cap)
+        rows = self._conn.execute(sql, tuple(args)).fetchall()
         return [self._person_from_row(r) for r in rows]
 
-    def search_persons(self, q: str, limit: int = 30, *, scope: str = "all") -> list[PersonRow]:
+    def search_persons(
+        self,
+        q: str,
+        limit: int = 30,
+        *,
+        scope: str = "all",
+        person_kind: str | None = None,
+    ) -> list[PersonRow]:
         q = (q or "").strip()
         if not q:
-            return self.list_persons(scope=scope, limit=limit)
+            return self.list_persons(scope=scope, person_kind=person_kind, limit=limit)
         like = f"%{q}%"
-        scope_sql = ""
+        clauses: list[str] = ["(user_id LIKE ? OR display_name LIKE ?)"]
+        args: list[Any] = [like, like]
         if scope == "sighted":
-            scope_sql = "AND (sighted=1 OR visit_count>0)"
+            clauses.append("(sighted=1 OR visit_count>0)")
         elif scope == "credential":
-            scope_sql = "AND (sighted=0 OR sighted IS NULL) AND visit_count=0 AND person_kind!='stranger'"
+            clauses.append("(sighted=0 OR sighted IS NULL) AND visit_count=0 AND person_kind!='stranger'")
         elif scope == "stranger":
-            scope_sql = "AND person_kind='stranger'"
+            clauses.append("person_kind='stranger'")
+        if person_kind and person_kind.strip():
+            clauses.append("person_kind=?")
+            args.append(person_kind.strip())
+        args.append(max(1, min(int(limit), 2000)))
         rows = self._conn.execute(
             f"""
             SELECT * FROM persons
-            WHERE (user_id LIKE ? OR display_name LIKE ?) {scope_sql}
+            WHERE {' AND '.join(clauses)}
             ORDER BY
               CASE WHEN face_status='pending' THEN 0 ELSE 1 END,
               COALESCE(last_seen_at, updated_at) DESC
             LIMIT ?
             """,
-            (like, like, limit),
+            tuple(args),
         ).fetchall()
         return [self._person_from_row(r) for r in rows]
 
@@ -1046,6 +1103,11 @@ class GalleryStore:
             "SELECT face_status, COUNT(*) AS c FROM persons GROUP BY face_status"
         ).fetchall():
             by_status[str(r["face_status"])] = int(r["c"])
+        by_kind: dict[str, int] = {}
+        for r in self._conn.execute(
+            "SELECT person_kind, COUNT(*) AS c FROM persons GROUP BY person_kind"
+        ).fetchall():
+            by_kind[str(r["person_kind"] or "staff")] = int(r["c"])
         total = sum(by_status.values())
         enabled = int(
             self._conn.execute(
@@ -1053,6 +1115,19 @@ class GalleryStore:
                 SELECT COUNT(*) AS c FROM persons
                 WHERE enabled=1 AND face_status IN ('accepted','verified')
                   AND person_kind != 'stranger'
+                """
+            ).fetchone()["c"]
+        )
+        incomplete_n = int(
+            self._conn.execute(
+                """
+                SELECT COUNT(*) AS c FROM persons
+                WHERE person_kind!='stranger'
+                  AND (
+                    face_status IN ('none','pending','rejected')
+                    OR TRIM(COALESCE(display_name,''))=''
+                    OR display_name LIKE '陌生人%'
+                  )
                 """
             ).fetchone()["c"]
         )
@@ -1187,11 +1262,13 @@ class GalleryStore:
             "persons": {
                 "total": total,
                 "enabled_door": enabled,
+                "incomplete": incomplete_n,
                 "sighted": sighted_n,
                 "strangers": stranger_n,
                 "credential_only": credential_only,
                 "visits_h24": visits_h24,
                 "by_status": by_status,
+                "by_kind": by_kind,
                 "pending_recollect": pending,
             },
             "access": {
@@ -1924,6 +2001,80 @@ class GalleryStore:
         return {"deleted": deleted, "remaining": left}
 
     # --- assets / allowlist ---
+    def _asset_from_row(self, r: sqlite3.Row) -> dict[str, Any]:
+        keys = r.keys()
+        return {
+            "tag_id": r["tag_id"],
+            "name": r["name"],
+            "space_id": r["space_id"],
+            "custodian": r["custodian"],
+            "status": r["status"],
+            "category": str(r["category"] or "") if "category" in keys else "",
+            "serial": str(r["serial"] or "") if "serial" in keys else "",
+            "updated_at": float(r["updated_at"]),
+        }
+
+    def insert_asset_event(
+        self,
+        tag_id: str,
+        action: str,
+        *,
+        actor: str = "",
+        detail: dict[str, Any] | None = None,
+    ) -> int:
+        cur = self._conn.execute(
+            """
+            INSERT INTO asset_events(tag_id, action, actor, detail, created_at)
+            VALUES(?,?,?,?,?)
+            """,
+            (
+                tag_id,
+                action,
+                actor or "",
+                json.dumps(detail or {}, ensure_ascii=False),
+                time.time(),
+            ),
+        )
+        self._conn.commit()
+        return int(cur.lastrowid)
+
+    def list_asset_events(self, tag_id: str | None = None, limit: int = 40) -> list[dict[str, Any]]:
+        cap = max(1, min(int(limit), 200))
+        if tag_id:
+            rows = self._conn.execute(
+                """
+                SELECT id, tag_id, action, actor, detail, created_at
+                FROM asset_events WHERE tag_id=?
+                ORDER BY id DESC LIMIT ?
+                """,
+                (tag_id, cap),
+            ).fetchall()
+        else:
+            rows = self._conn.execute(
+                """
+                SELECT id, tag_id, action, actor, detail, created_at
+                FROM asset_events ORDER BY id DESC LIMIT ?
+                """,
+                (cap,),
+            ).fetchall()
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            try:
+                detail = json.loads(r["detail"] or "{}")
+            except Exception:
+                detail = {}
+            out.append(
+                {
+                    "id": int(r["id"]),
+                    "tag_id": r["tag_id"],
+                    "action": r["action"],
+                    "actor": r["actor"],
+                    "detail": detail,
+                    "created_at": float(r["created_at"]),
+                }
+            )
+        return out
+
     def upsert_asset(
         self,
         tag_id: str,
@@ -1932,36 +2083,48 @@ class GalleryStore:
         space_id: str = "",
         custodian: str = "",
         status: str = "active",
+        category: str = "",
+        serial: str = "",
+        actor: str = "",
     ) -> dict[str, Any]:
         now = time.time()
+        prev = self.get_asset(tag_id)
         self._conn.execute(
             """
-            INSERT INTO assets(tag_id, name, space_id, custodian, status, updated_at)
-            VALUES(?,?,?,?,?,?)
+            INSERT INTO assets(tag_id, name, space_id, custodian, status, category, serial, updated_at)
+            VALUES(?,?,?,?,?,?,?,?)
             ON CONFLICT(tag_id) DO UPDATE SET
               name=excluded.name,
               space_id=excluded.space_id,
               custodian=excluded.custodian,
               status=excluded.status,
+              category=excluded.category,
+              serial=excluded.serial,
               updated_at=excluded.updated_at
             """,
-            (tag_id, name or tag_id, space_id, custodian, status, now),
+            (tag_id, name or tag_id, space_id, custodian, status, category or "", serial or "", now),
         )
         self._conn.commit()
+        action = "create" if not prev else "update"
+        self.insert_asset_event(
+            tag_id,
+            action,
+            actor=actor,
+            detail={
+                "name": name or tag_id,
+                "status": status,
+                "space_id": space_id,
+                "category": category or "",
+                "prev_status": (prev or {}).get("status"),
+            },
+        )
         return self.get_asset(tag_id) or {}
 
     def get_asset(self, tag_id: str) -> dict[str, Any] | None:
         r = self._conn.execute("SELECT * FROM assets WHERE tag_id=?", (tag_id,)).fetchone()
         if not r:
             return None
-        return {
-            "tag_id": r["tag_id"],
-            "name": r["name"],
-            "space_id": r["space_id"],
-            "custodian": r["custodian"],
-            "status": r["status"],
-            "updated_at": float(r["updated_at"]),
-        }
+        return self._asset_from_row(r)
 
     def list_assets(
         self,
@@ -1969,6 +2132,7 @@ class GalleryStore:
         *,
         space_id: str | None = None,
         status: str | None = None,
+        category: str | None = None,
         q: str | None = None,
     ) -> list[dict[str, Any]]:
         # 单次查询带过滤，禁止先全表再 Python 扫
@@ -1980,32 +2144,142 @@ class GalleryStore:
         if status:
             clauses.append("status=?")
             args.append(status)
+        if category and category.strip():
+            clauses.append("category=?")
+            args.append(category.strip())
         if q and q.strip():
             like = f"%{q.strip()}%"
-            clauses.append("(tag_id LIKE ? OR name LIKE ? OR custodian LIKE ?)")
-            args.extend([like, like, like])
+            clauses.append("(tag_id LIKE ? OR name LIKE ? OR custodian LIKE ? OR category LIKE ? OR serial LIKE ?)")
+            args.extend([like, like, like, like, like])
         where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
         args.append(max(1, min(int(limit), 1000)))
         rows = self._conn.execute(
             f"SELECT * FROM assets {where} ORDER BY updated_at DESC LIMIT ?",
             tuple(args),
         ).fetchall()
-        return [
-            {
-                "tag_id": r["tag_id"],
-                "name": r["name"],
-                "space_id": r["space_id"],
-                "custodian": r["custodian"],
-                "status": r["status"],
-                "updated_at": float(r["updated_at"]),
-            }
-            for r in rows
-        ]
+        return [self._asset_from_row(r) for r in rows]
 
-    def delete_asset(self, tag_id: str) -> bool:
+    def delete_asset(self, tag_id: str, *, actor: str = "") -> bool:
+        prev = self.get_asset(tag_id)
         cur = self._conn.execute("DELETE FROM assets WHERE tag_id=?", (tag_id,))
         self._conn.commit()
-        return (cur.rowcount or 0) > 0
+        ok = (cur.rowcount or 0) > 0
+        if ok:
+            self.insert_asset_event(
+                tag_id,
+                "delete",
+                actor=actor,
+                detail={"name": (prev or {}).get("name", tag_id), "status": (prev or {}).get("status")},
+            )
+        return ok
+
+    def list_activity(
+        self,
+        *,
+        kind: str | None = None,
+        limit: int = 200,
+        per_source: int = 100,
+    ) -> list[dict[str, Any]]:
+        """有界 UNION：每路子查询 LIMIT，合并后再截断。禁止先全表进内存。"""
+        cap = max(1, min(int(limit), 500))
+        src_cap = max(1, min(int(per_source), cap))
+        kinds = {kind} if kind in ("access", "alert", "asset") else {"access", "alert", "asset"}
+        rows: list[dict[str, Any]] = []
+
+        if "access" in kinds:
+            for r in self._conn.execute(
+                """
+                SELECT id, source, door, user_id, display_name, result, reason, command_id, detail, created_at
+                FROM access_ledger ORDER BY created_at DESC LIMIT ?
+                """,
+                (src_cap,),
+            ).fetchall():
+                try:
+                    detail = json.loads(r["detail"] or "{}")
+                except Exception:
+                    detail = {}
+                rows.append(
+                    {
+                        "id": f"access:{int(r['id'])}",
+                        "kind": "access",
+                        "actor": r["display_name"] or r["user_id"] or "",
+                        "actor_id": r["user_id"],
+                        "action": r["source"] or "access",
+                        "object": r["door"] or "",
+                        "object_ref": r["door"] or "",
+                        "result": r["result"] or "",
+                        "reason": r["reason"] or "",
+                        "command_id": r["command_id"],
+                        "space_id": r["door"] or "",
+                        "detail": detail,
+                        "created_at": float(r["created_at"]),
+                    }
+                )
+
+        if "alert" in kinds:
+            for r in self._conn.execute(
+                """
+                SELECT id, space_id, kind, severity, title, detail, created_at, acked
+                FROM alerts ORDER BY created_at DESC LIMIT ?
+                """,
+                (src_cap,),
+            ).fetchall():
+                try:
+                    detail = json.loads(r["detail"] or "{}")
+                except Exception:
+                    detail = {}
+                rows.append(
+                    {
+                        "id": f"alert:{int(r['id'])}",
+                        "kind": "alert",
+                        "actor": "",
+                        "actor_id": None,
+                        "action": r["kind"] or "alert",
+                        "object": r["title"] or "",
+                        "object_ref": f"alert:{int(r['id'])}",
+                        "result": "acked" if r["acked"] else "open",
+                        "reason": r["severity"] or "",
+                        "command_id": None,
+                        "space_id": r["space_id"] or "",
+                        "detail": detail,
+                        "created_at": float(r["created_at"]),
+                        "alert_id": int(r["id"]),
+                    }
+                )
+
+        if "asset" in kinds:
+            for r in self._conn.execute(
+                """
+                SELECT id, tag_id, action, actor, detail, created_at
+                FROM asset_events ORDER BY created_at DESC LIMIT ?
+                """,
+                (src_cap,),
+            ).fetchall():
+                try:
+                    detail = json.loads(r["detail"] or "{}")
+                except Exception:
+                    detail = {}
+                rows.append(
+                    {
+                        "id": f"asset:{int(r['id'])}",
+                        "kind": "asset",
+                        "actor": r["actor"] or "",
+                        "actor_id": None,
+                        "action": r["action"] or "update",
+                        "object": detail.get("name") or r["tag_id"] or "",
+                        "object_ref": r["tag_id"] or "",
+                        "result": detail.get("status") or "ok",
+                        "reason": "",
+                        "command_id": None,
+                        "space_id": detail.get("space_id") or "",
+                        "detail": detail,
+                        "created_at": float(r["created_at"]),
+                        "tag_id": r["tag_id"],
+                    }
+                )
+
+        rows.sort(key=lambda x: float(x.get("created_at") or 0), reverse=True)
+        return rows[:cap]
 
     def active_tags_for_room(self, space_id: str | None = None) -> list[str]:
         if space_id:

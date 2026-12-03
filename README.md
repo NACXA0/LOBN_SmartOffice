@@ -31,7 +31,7 @@ git submodule update --init --recursive   # LOBN_FireClassroom
 1. Home Assistant Core + Mosquitto + Frigate Full Access（Coral）  
 2. HACS **Frigate Integration**（可选 Advanced Camera Card）  
 3. ESPHome 教室总控（门 / RFID）  
-4. **SmartOffice**（Ingress：总览 / 空间 / 人员 / 资产 / 记录 / 教室场景 / AI 设置）  
+4. **SmartOffice**（Ingress：总览 / 空间 / 人员 / 资产 / 记录 / 消防教室 / AI）  
 
 底座：[docs/阶段1-HAOS底座验收.md](docs/阶段1-HAOS底座验收.md)。
 

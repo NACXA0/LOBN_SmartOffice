@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 
 type Props = {
@@ -7,6 +8,7 @@ type Props = {
   confirmLabel?: string;
   onOpenChange: (open: boolean) => void;
   onConfirm: () => void;
+  children?: ReactNode;
 };
 
 export function ConfirmDialog({
@@ -16,6 +18,7 @@ export function ConfirmDialog({
   confirmLabel = "确认",
   onOpenChange,
   onConfirm,
+  children,
 }: Props) {
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -28,6 +31,7 @@ export function ConfirmDialog({
           <Dialog.Description asChild>
             <p>{description}</p>
           </Dialog.Description>
+          {children ? <div style={{ marginTop: 12 }}>{children}</div> : null}
           <div className="dialog-actions">
             <Dialog.Close asChild>
               <button type="button" className="btn ghost">

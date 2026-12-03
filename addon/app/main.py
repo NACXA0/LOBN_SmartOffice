@@ -496,20 +496,22 @@ async def persons(
     request: Request,
     q: str = "",
     scope: str = "all",
+    person_kind: str = "",
     actor: Actor = Depends(require_staff),
 ) -> dict:
     """人员=办公室里出现过的所有人（含陌生人）；scope=all|sighted|credential|stranger。
-    credential=预约等平台录入了人脸但尚未被监控识别到的人。
+    person_kind=staff|student|visitor|stranger 走 SQL WHERE；credential=预约凭证未到访。
     """
     store = request.app.state.store
     sc = scope if scope in ("all", "sighted", "credential", "stranger") else "all"
+    pk = person_kind.strip() if person_kind.strip() in ("staff", "student", "visitor", "stranger") else None
     # 硬上限：禁止无界全表拖进内存
     rows = (
-        store.search_persons(q, limit=200, scope=sc)
+        store.search_persons(q, limit=200, scope=sc, person_kind=pk)
         if q.strip()
-        else store.list_persons(scope=sc, limit=500)
+        else store.list_persons(scope=sc, person_kind=pk, limit=500)
     )
-    return {"items": [_person_item(p, store) for p in rows], "scope": sc}
+    return {"items": [_person_item(p, store) for p in rows], "scope": sc, "person_kind": pk or "all"}
 
 
 @app.get("/api/persons/search")

@@ -41,6 +41,7 @@ export function SettingsAiPage() {
   async function save() {
     setBusy(true);
     try {
+      // api_key 空=不改；填 "-" 清空（见后端 put_ai_settings）
       const body: Record<string, unknown> = {
         enabled: form.enabled,
         base_url: form.base_url.trim(),
@@ -52,7 +53,7 @@ export function SettingsAiPage() {
       const s = await api.putAiSettings(body);
       setSt(s);
       setForm((f) => ({ ...f, api_key: "" }));
-      toast.push(s.configured ? "AI 已启用并保存" : "已保存（未配置 base_url 时助理走本地摘要）");
+      toast.push("已保存");
     } catch (e) {
       toast.push(String(e instanceof Error ? e.message : e));
     } finally {
@@ -63,12 +64,10 @@ export function SettingsAiPage() {
   return (
     <div className="page">
       <div className="page-head">
-        <div>
-          <h1>AI 设置</h1>
-          <p>SmartOffice 智能层：解释画面 / 转写 / 助理 — 不进开门热路径</p>
-        </div>
-        <button type="button" className="btn primary" disabled={busy} onClick={save}>
-          <Save size={16} /> 保存
+        <h1>AI</h1>
+        <button type="button" className="btn primary" disabled={busy} onClick={save} title="保存">
+          <Save size={16} />
+          <span className="btn-label">保存</span>
         </button>
       </div>
 
@@ -76,32 +75,33 @@ export function SettingsAiPage() {
         <section className="card soft">
           <h3 className="card-title">
             <Brain size={16} /> 连接
+            <span className={`status-dot ${st?.configured ? "ok" : ""}`} title={st?.configured ? "就绪" : "未就绪"} />
           </h3>
-          <p className="note">兼容 OpenAI Chat Completions；密钥只存在店内 `/data`，不回写 HA options。</p>
           <div className="field-row">
             <span>启用</span>
             <Switch.Root
               className="switch"
               checked={form.enabled}
               onCheckedChange={(v) => setForm({ ...form, enabled: v })}
+              aria-label="启用 AI"
             >
               <Switch.Thumb className="switch-thumb" />
             </Switch.Root>
           </div>
-          <label className="field">Base URL</label>
+          <label className="field">地址</label>
           <input
             className="input"
             value={form.base_url}
             onChange={(e) => setForm({ ...form, base_url: e.target.value })}
-            placeholder="https://api.openai.com/v1"
+            placeholder="https://…"
           />
-          <label className="field">API Key {st?.has_api_key ? "（已配置，留空不改；填 - 清空）" : ""}</label>
+          <label className="field">密钥</label>
           <input
             className="input"
             type="password"
             value={form.api_key}
             onChange={(e) => setForm({ ...form, api_key: e.target.value })}
-            placeholder={st?.has_api_key ? "••••••••" : "sk-…"}
+            placeholder={st?.has_api_key ? "••••••••" : ""}
             autoComplete="off"
           />
           <label className="field">模型</label>
@@ -113,8 +113,7 @@ export function SettingsAiPage() {
         </section>
 
         <section className="card soft">
-          <h3 className="card-title">限流</h3>
-          <p className="note">双层令牌桶 + 会话上限，防止刷 VLM / 转写拖垮外网额度。</p>
+          <h3 className="card-title">额度</h3>
           <label className="field">每分钟</label>
           <input
             className="input"
@@ -134,12 +133,6 @@ export function SettingsAiPage() {
             value={form.per_day}
             onChange={(e) => setForm({ ...form, per_day: Number(e.target.value) })}
           />
-          <dl className="drawer-kv" style={{ marginTop: 16 }}>
-            <dt>状态</dt>
-            <dd>{st?.configured ? "已就绪" : "未配置 / 已关闭"}</dd>
-            <dt>当前模型</dt>
-            <dd className="mono">{st?.model || "—"}</dd>
-          </dl>
         </section>
       </div>
     </div>

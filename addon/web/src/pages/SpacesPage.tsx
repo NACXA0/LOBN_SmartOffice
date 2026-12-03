@@ -24,10 +24,7 @@ export function SpacesPage() {
   return (
     <div className="page">
       <div className="page-head">
-        <div>
-          <h1>空间</h1>
-          <p>门、房间、通道 — 画面与布防挂在这里</p>
-        </div>
+        <h1>空间</h1>
       </div>
       <div className="card-list">
         {items.map((s) => (
@@ -48,7 +45,7 @@ export function SpacesPage() {
             </div>
           </Link>
         ))}
-        {items.length === 0 && <p className="muted">还没有空间。启动时会从门口配置种子一个。</p>}
+        {items.length === 0 && <p className="muted">暂无空间</p>}
       </div>
     </div>
   );

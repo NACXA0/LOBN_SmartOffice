@@ -55,6 +55,8 @@ class AssetBody(BaseModel):
     space_id: str = ""
     custodian: str = ""
     status: str = "active"
+    category: str = ""
+    serial: str = ""
 
 
 class AllowlistBody(BaseModel):
@@ -349,6 +351,7 @@ async def list_assets(
     request: Request,
     space_id: str | None = None,
     status: str | None = None,
+    category: str | None = None,
     q: str | None = None,
     limit: int = 200,
     actor: Actor = Depends(require_staff),
@@ -358,6 +361,7 @@ async def list_assets(
             limit=min(1000, max(1, limit)),
             space_id=space_id or None,
             status=status or None,
+            category=category or None,
             q=q or None,
         )
     }
@@ -365,19 +369,34 @@ async def list_assets(
 
 @router.post("/api/assets")
 async def upsert_asset(body: AssetBody, request: Request, actor: Actor = Depends(require_staff)) -> dict:
+    status = body.status if body.status in ("active", "idle", "lost", "retired") else "active"
     return request.app.state.store.upsert_asset(
         body.tag_id.strip(),
         name=body.name,
         space_id=body.space_id,
         custodian=body.custodian,
-        status=body.status,
+        status=status,
+        category=body.category,
+        serial=body.serial,
+        actor=actor.id or actor.kind,
     )
 
 
 @router.delete("/api/assets/{tag_id}")
 async def delete_asset(tag_id: str, request: Request, actor: Actor = Depends(require_staff)) -> dict:
-    request.app.state.store.delete_asset(tag_id)
+    request.app.state.store.delete_asset(tag_id, actor=actor.id or actor.kind)
     return {"ok": True}
+
+
+@router.get("/api/assets/{tag_id}/events")
+async def asset_events(
+    tag_id: str, request: Request, limit: int = 40, actor: Actor = Depends(require_staff)
+) -> dict:
+    return {
+        "items": request.app.state.store.list_asset_events(
+            tag_id=tag_id, limit=min(100, max(1, limit))
+        )
+    }
 
 
 @router.post("/api/assets/publish-allowlist")
@@ -388,9 +407,29 @@ async def publish_allowlist(
     if not actor.is_admin and actor.kind != "dev":
         raise HTTPException(403, "admin_required")
     result = await request.app.state.assets.publish_allowlist(body.room, force_empty=body.force_empty)
+    if result.get("ok"):
+        request.app.state.store.insert_asset_event(
+            "",
+            "publish_allowlist",
+            actor=actor.id or actor.kind,
+            detail={"room": body.room, "rev": result.get("rev"), "tags": result.get("tags") or []},
+        )
     if not result.get("ok") and result.get("reason") == "empty_needs_force":
         raise HTTPException(400, "empty_needs_force")
     return result
+
+
+@router.get("/api/activity")
+async def list_activity(
+    request: Request,
+    kind: str | None = None,
+    limit: int = 200,
+    actor: Actor = Depends(require_staff),
+) -> dict:
+    """行为日志：通行 + 告警 + 资产事件，有界 UNION。"""
+    k = kind if kind in ("access", "alert", "asset") else None
+    items = request.app.state.store.list_activity(kind=k, limit=min(500, max(1, limit)))
+    return {"items": items, "kind": k or "all"}
 
 
 @router.get("/api/policy/windows")

@@ -53,12 +53,9 @@ export function OverviewPage() {
   return (
     <div className="page">
       <div className="page-head">
-        <div>
-          <h1>总览</h1>
-          <p>办公室现在要处理什么</p>
-        </div>
-        <button type="button" className="btn ghost" onClick={load}>
-          <RefreshCw size={16} /> 刷新
+        <h1>总览</h1>
+        <button type="button" className="btn icon ghost" onClick={load} title="刷新" aria-label="刷新">
+          <RefreshCw size={16} />
         </button>
       </div>
 
@@ -68,7 +65,7 @@ export function OverviewPage() {
           <div>
             <div className="kpi-label">待处理告警</div>
             <div className="kpi-val">{d?.office?.open_alerts ?? "—"}</div>
-            <div className="kpi-sub">陌生人 / 滞留 / 资产</div>
+            <div className="kpi-sub">待办</div>
           </div>
         </Link>
         <Link to="/spaces" className="kpi kpi-link">
@@ -76,7 +73,7 @@ export function OverviewPage() {
           <div>
             <div className="kpi-label">有人的空间</div>
             <div className="kpi-val">{d?.office?.occupied_spaces ?? "—"}</div>
-            <div className="kpi-sub">围栏内人数</div>
+            <div className="kpi-sub">当前</div>
           </div>
         </Link>
         <Link to="/audit?result=grant" className="kpi kpi-link">
@@ -135,8 +132,8 @@ export function OverviewPage() {
           </button>
         </div>
         <p className="note">
-          已造访 {d?.persons.sighted ?? 0} · 陌生人 {d?.persons.strangers ?? 0} · 仅凭证{" "}
-          {d?.persons.credential_only ?? 0}（预约录了脸但还没来过）
+          已到访 {d?.persons.sighted ?? 0} · 陌生人 {d?.persons.strangers ?? 0} · 未到访{" "}
+          {d?.persons.credential_only ?? 0}
         </p>
         <div className="card-head" style={{ marginTop: 12 }}>
           <h3 className="card-title" style={{ margin: 0 }}>待重采</h3>
@@ -168,7 +165,6 @@ export function OverviewPage() {
           <span>磁盘 {d?.runtime.disk_full ? "不足" : "正常"}</span>
           <span>库 {dbMb} MB · 会话 {d?.runtime.open_sessions ?? 0}</span>
         </div>
-        <p className="note" style={{ marginTop: 8 }}>链路灯见底栏；健康异常时先看 MQTT / 模型 / 磁盘。</p>
       </div>
     </div>
   );
