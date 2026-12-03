@@ -23,18 +23,31 @@ export function StatusBar() {
   }, []);
 
   const ok = !!h?.ok;
-  const mqtt = h?.mqtt_enabled ? h.mqtt_host || "on" : "off";
+  const mqttOn = !!h?.mqtt_enabled;
   return (
     <footer className="statusbar">
       <span className="pill">
         <span className={`dot ${ok ? "ok" : "bad"}`} />
-        {h ? (ok ? "ready" : "degraded") : "offline"}
+        {h ? (ok ? "服务就绪" : "服务降级") : "无法连接服务"}
       </span>
-      <span className="pill">mqtt {mqtt}</span>
-      <span className="pill">model {h?.model_version || "—"}</span>
-      {h?.disk_full ? <span className="pill"><span className="dot warn" />disk full</span> : null}
-      {typeof h?.store?.match_audit === "number" ? (
-        <span className="pill">audit {h.store.match_audit}</span>
+      <span className="pill">
+        <span className={`dot ${mqttOn ? "ok" : "warn"}`} />
+        MQTT {mqttOn ? h?.mqtt_host || "已连接" : "未启用"}
+      </span>
+      <span className="pill">
+        <span className={`dot ${h?.cloud_configured ? "ok" : "muted"}`} />
+        云端 {h?.cloud_configured ? "已配置" : "未配置"}
+      </span>
+      <span className="pill">
+        <span className={`dot ${h?.ai_configured ? "ok" : "muted"}`} />
+        AI {h?.ai_configured ? "已配置" : "未配置"}
+      </span>
+      <span className="pill">模型 {h?.model_version || "—"}</span>
+      {h?.disk_full ? (
+        <span className="pill">
+          <span className="dot warn" />
+          磁盘已满
+        </span>
       ) : null}
     </footer>
   );

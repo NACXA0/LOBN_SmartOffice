@@ -15,6 +15,7 @@ import {
 import { api, apiUrl, type Space } from "@/api/client";
 import { ZoneEditor, type Point, type Region, type RegionKind } from "@/components/ZoneEditor";
 import { useToast } from "@/components/ui/Toast";
+import { humanizeError } from "@/lib/errors";
 
 const KIND_META: { id: RegionKind; title: string; hint: string }[] = [
   { id: "zone", title: "区域", hint: "只在这些多边形内做放行/人数判断" },
@@ -184,8 +185,12 @@ export function SpaceDetailPage() {
   async function openDoor() {
     try {
       const r = await api.manualOpen(spaceId, note);
-      toast.push(r.ok ? "已申请开门" : `未开门：${r.reason}`);
-      if (r.ok) setNote("");
+      if (r.ok) {
+        toast.push("已申请开门");
+        setNote("");
+      } else {
+        toast.push(`未开门：${humanizeError(r.reason || "publish_failed")}`);
+      }
     } catch (e) {
       toast.push(String(e instanceof Error ? e.message : e));
     }

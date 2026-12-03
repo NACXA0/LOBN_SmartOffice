@@ -9,7 +9,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const push = useCallback((msg: string) => {
     const id = Date.now() + Math.random();
     setItems((prev) => [...prev.slice(-3), { id, msg }]);
-    window.setTimeout(() => setItems((prev) => prev.filter((x) => x.id !== id)), 3200);
+    const hold = msg.length > 40 ? 5200 : 4000;
+    window.setTimeout(() => setItems((prev) => prev.filter((x) => x.id !== id)), hold);
   }, []);
   const value = useMemo(() => ({ push }), [push]);
   return (

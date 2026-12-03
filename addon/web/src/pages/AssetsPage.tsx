@@ -307,11 +307,6 @@ export function AssetsPage() {
           },
           { id: "spaces", label: "位置数", value: counts.spaces },
         ]}
-        actions={
-          <button type="button" className="btn primary" onClick={() => setCreating(true)}>
-            <PackagePlus size={15} /> 登记
-          </button>
-        }
       >
         <div className="page-pulse-grid">
           <div className="pulse-stat">

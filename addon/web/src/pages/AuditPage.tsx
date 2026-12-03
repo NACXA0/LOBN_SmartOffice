@@ -380,8 +380,18 @@ export function AuditPage() {
           loadPulse();
         }}
         refreshing={loading}
-        empty="暂无记录"
-        emptyFiltered="无匹配"
+        empty={
+          <>
+            暂无行为记录
+            <span className="muted">通行、告警与资产变更会汇集于此</span>
+          </>
+        }
+        emptyFiltered={
+          <>
+            无匹配记录
+            <span className="muted">可清空筛选或换个关键词</span>
+          </>
+        }
         hasExternalFilter={tab !== "all" || resultFilter !== "all"}
         filterChips={filterChips}
         onClearAllFilters={() => {

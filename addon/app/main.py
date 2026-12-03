@@ -31,7 +31,8 @@ from .go2rtc import grab_jpeg_frames
 from .logging_setup import setup_logging
 from .maintenance import maintenance_loop, refresh_disk_full, run_maintenance_once
 from .mqtt_bus import MqttBus
-from .policy import ScheduleAdapter
+from .cloud_client import CloudClient
+from .policy import CloudDoorAdapter, ScheduleAdapter
 from .presence import PresenceLoop
 from .store import GalleryStore
 
@@ -164,6 +165,13 @@ async def lifespan(app: FastAPI):
     alerts = AlertBus(store, grab_frame=grab_alert_frame)
     presence = PresenceLoop(store, settings, detector, alerts, arming, env, bus)
     schedule = ScheduleAdapter(store, settings, arbiter, http)
+    cloud = CloudClient(
+        settings.cloud_base_url,
+        settings.cloud_hmac_secret,
+        store_id=int(settings.school_id or 1),
+        http=http,
+    )
+    cloud_door = CloudDoorAdapter(store, settings, arbiter, cloud)
 
     app.state.settings = settings
     app.state.store = store
@@ -178,6 +186,8 @@ async def lifespan(app: FastAPI):
     app.state.arming = arming
     app.state.ai = ai
     app.state.schedule = schedule
+    app.state.cloud = cloud
+    app.state.cloud_door = cloud_door
     app.state.disk_full = False
     app.state.http = http
 
@@ -199,6 +209,7 @@ async def lifespan(app: FastAPI):
             state = str(payload.get("state") or payload.get("raw") or "").lower()
             if node and state:
                 await presence.on_door_state(node, state)
+                await cloud_door.on_door_state(node, state)
             return
         if "/rfid/event" in topic:
             await presence.on_rfid_event(payload)
@@ -256,6 +267,12 @@ async def lifespan(app: FastAPI):
             result = await asyncio.to_thread(matcher.match_frames, camera, frames, event_id)
             if result.user_id and result.decision in ("request", "deny"):
                 await _push_face_status(settings, result.user_id, store, client=app.state.http)
+            # 云端 AND 模式目击（数字 user_id）；失败不影响本地开门
+            if result.user_id and cloud.configured:
+                try:
+                    await cloud.push_door_sighting(user_id=result.user_id, target="gate")
+                except Exception:
+                    _LOGGER.debug("cloud sighting skip user=%s", result.user_id, exc_info=True)
             # 按摄像头所属空间决定门禁；无绑定时回退全局 door_node
             cam_space = store.find_space_by_camera(camera) or store.get_space(settings.door_node) or {}
             space_id = str(cam_space.get("id") or settings.door_node)
@@ -327,6 +344,7 @@ async def lifespan(app: FastAPI):
     await arming.start()
     await presence.start()
     await schedule.start()
+    await cloud_door.start()
 
     backup_task = asyncio.create_task(backup_loop(store, settings.backup_dir, settings.backup_interval_hours))
     maint_task = asyncio.create_task(
@@ -347,6 +365,7 @@ async def lifespan(app: FastAPI):
     finally:
         for t in (backup_task, maint_task, disk_task):
             t.cancel()
+        await cloud_door.stop()
         await schedule.stop()
         await presence.stop()
         await arming.stop()
@@ -415,6 +434,10 @@ async def healthz(request: Request) -> JSONResponse:
         "disk_full": request.app.state.disk_full,
         "mqtt_enabled": bus.enabled,
         "mqtt_host": bus.host if bus.enabled else "off",
+        "cloud_configured": bool(
+            (settings.cloud_base_url or "").strip() and (settings.cloud_hmac_secret or "").strip()
+        ),
+        "ai_configured": bool(getattr(request.app.state.ai, "configured", False)),
     }
     try:
         body["store"] = store.stats()
@@ -581,6 +604,7 @@ async def stats_dashboard(request: Request, actor: Actor = Depends(require_staff
     bus = request.app.state.bus
     emb = request.app.state.embedder
     data = store.dashboard()
+    settings = request.app.state.settings
     data["runtime"] = {
         "embedder_ready": emb.ready,
         "model_version": emb.model_version,
@@ -590,6 +614,9 @@ async def stats_dashboard(request: Request, actor: Actor = Depends(require_staff
         "open_sessions": len(getattr(request.app.state.sessions, "_sessions", {})),
         "ai_configured": bool(getattr(request.app.state.ai, "configured", False)),
         "db_ok": bool(getattr(store, "integrity_ok", True)),
+        "cloud_configured": bool(
+            (settings.cloud_base_url or "").strip() and (settings.cloud_hmac_secret or "").strip()
+        ),
     }
     data["overlapping_spaces"] = store.overlapping_policy_spaces()
     return data

@@ -1,3 +1,5 @@
+import { humanizeError } from "@/lib/errors";
+
 export type FaceStatus = "none" | "pending" | "accepted" | "verified" | "rejected" | string;
 
 export type Person = {
@@ -76,6 +78,8 @@ export type Health = {
   disk_full?: boolean;
   mqtt_enabled?: boolean;
   mqtt_host?: string;
+  cloud_configured?: boolean;
+  ai_configured?: boolean;
   store?: Record<string, number>;
   open_sessions?: number;
 };
@@ -115,6 +119,7 @@ export type Dashboard = {
     open_sessions?: number;
     ai_configured?: boolean;
     db_ok?: boolean;
+    cloud_configured?: boolean;
   };
 };
 
@@ -251,15 +256,20 @@ export function apiUrl(path: string): string {
 }
 
 async function json<T>(path: string, init?: RequestInit): Promise<T> {
-  const r = await fetch(apiUrl(path), init);
+  let r: Response;
+  try {
+    r = await fetch(apiUrl(path), init);
+  } catch (e) {
+    throw new Error(humanizeError(e));
+  }
   const body = await r.json().catch(() => ({}));
   if (!r.ok) {
     const detail = (body as { detail?: unknown }).detail;
-    if (typeof detail === "string") throw new Error(detail);
+    if (typeof detail === "string") throw new Error(humanizeError(detail, r.status));
     if (detail && typeof detail === "object" && "reason" in (detail as object)) {
-      throw new Error(String((detail as { reason: string }).reason));
+      throw new Error(humanizeError(String((detail as { reason: string }).reason), r.status));
     }
-    throw new Error(r.statusText || "request_failed");
+    throw new Error(humanizeError(r.statusText || "request_failed", r.status));
   }
   return body as T;
 }

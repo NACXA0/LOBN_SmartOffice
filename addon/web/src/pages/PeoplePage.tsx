@@ -315,11 +315,6 @@ export function PeoplePage() {
             onClick: () => setKind("visitor"),
           },
         ]}
-        actions={
-          <button type="button" className="btn primary" onClick={() => setCreating(true)}>
-            <UserPlus size={15} /> 建档
-          </button>
-        }
       >
         <div className="page-pulse-grid">
           {(["staff", "student", "visitor"] as const).map((k) => (

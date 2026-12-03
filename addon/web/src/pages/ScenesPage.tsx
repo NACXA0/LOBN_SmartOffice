@@ -45,7 +45,11 @@ export function ScenesPage() {
       {items.length === 0 ? (
         <div className="dt-empty page-empty">
           <Flame size={32} strokeWidth={1.5} />
-          <span>{loading ? "加载中" : "暂无消防教室"}</span>
+          <span>
+            {loading
+              ? "加载中…"
+              : "暂无消防教室场景。可在配置中绑定场景与空间后在此查看设备拓扑。"}
+          </span>
         </div>
       ) : (
         <div className="card-list">
@@ -221,11 +225,6 @@ export function SceneDetailPage() {
           },
           { id: "spaces", label: "空间", value: spaces.length },
         ]}
-        actions={
-          <button type="button" className="btn primary" onClick={() => setCreating(true)}>
-            <Plus size={15} /> 登记
-          </button>
-        }
       >
         {spaces.length > 0 ? (
           <div className="chip-row">
@@ -238,6 +237,83 @@ export function SceneDetailPage() {
         ) : null}
       </PagePulse>
 
+      <section className="topo" aria-label="设备拓扑">
+        <div className="topo-head">
+          <h2>设备拓扑</h2>
+          <span className="muted">
+            {onlineN}/{devices.length} 在线 · 点击设备可设置
+          </span>
+        </div>
+        {devices.length === 0 && spaces.length === 0 ? (
+          <div className="dt-empty" style={{ minHeight: 120 }}>
+            <MonitorSmartphone size={28} strokeWidth={1.5} />
+            <span>尚未登记设备。登记后将按空间分组展示拓扑。</span>
+          </div>
+        ) : (
+          <div className="topo-root">
+            {(spaces.length > 0
+              ? [
+                  ...spaces.map((s) => ({
+                    key: s.id,
+                    title: s.name || s.id,
+                    spaceId: s.id,
+                    list: devices.filter((d) => d.space_id === s.id),
+                  })),
+                  {
+                    key: "_unassigned",
+                    title: "未绑定空间",
+                    spaceId: "",
+                    list: devices.filter(
+                      (d) => !d.space_id || !spaces.some((s) => s.id === d.space_id),
+                    ),
+                  },
+                ].filter((n) => n.key !== "_unassigned" || n.list.length > 0)
+              : [
+                  {
+                    key: "_all",
+                    title: "场景设备",
+                    spaceId: "",
+                    list: devices,
+                  },
+                ]
+            ).map((node) => (
+              <div key={node.key} className="topo-node">
+                <div className="topo-node-title">
+                  <span>{node.title}</span>
+                  <span className="muted">{node.list.length}</span>
+                </div>
+                {node.spaceId ? (
+                  <div className="topo-node-meta">
+                    <Link className="linkish" to={`/spaces/${node.spaceId}`}>
+                      打开空间
+                    </Link>
+                  </div>
+                ) : null}
+                <div className="topo-devices">
+                  {node.list.length === 0 ? (
+                    <span className="muted">暂无设备</span>
+                  ) : (
+                    node.list.map((d) => (
+                      <button
+                        key={d.id}
+                        type="button"
+                        className="topo-device"
+                        onClick={() => setSelected(d)}
+                      >
+                        <span className="name">{d.name || d.id}</span>
+                        <span className={d.online ? "dec grant" : "dec drop"}>
+                          {d.online ? "在线" : "离线"}
+                        </span>
+                      </button>
+                    ))
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
       <DataTable
         data={devices}
         columns={columns}
@@ -248,7 +324,14 @@ export function SceneDetailPage() {
         loading={loading}
         onRefresh={load}
         refreshing={loading}
-        empty="暂无设备"
+        empty={
+          <>
+            暂无设备
+            <button type="button" className="btn primary" onClick={() => setCreating(true)}>
+              <Plus size={15} /> 登记设备
+            </button>
+          </>
+        }
         rowActions={(d) => (
           <button
             type="button"
@@ -297,11 +380,78 @@ export function SceneDetailPage() {
                 <dd>{selected.online ? "是" : "否"}</dd>
                 <dt>协议</dt>
                 <dd className="mono">{selected.protocol}</dd>
-                <dt>空间</dt>
-                <dd className="mono">{selected.space_id || "—"}</dd>
                 <dt>心跳</dt>
                 <dd>{fmtTime(selected.last_seen_at)}</dd>
               </dl>
+            </DrawerSection>
+            <DrawerSection title="设置">
+              <label className="field">名称</label>
+              <input
+                className="input"
+                value={selected.name}
+                onChange={(e) => setSelected({ ...selected, name: e.target.value })}
+              />
+              <label className="field">类型</label>
+              <div className="choice-chips">
+                {[
+                  { value: "panel", label: "智能屏" },
+                  { value: "controller", label: "控制器" },
+                  { value: "sensor", label: "传感" },
+                  { value: "custom", label: "自定义" },
+                ].map((o) => (
+                  <button
+                    key={o.value}
+                    type="button"
+                    className={`choice-chip${selected.kind === o.value ? " active" : ""}`}
+                    onClick={() => setSelected({ ...selected, kind: o.value })}
+                  >
+                    {o.label}
+                  </button>
+                ))}
+              </div>
+              <label className="field">空间</label>
+              <div className="choice-chips">
+                <button
+                  type="button"
+                  className={`choice-chip${!selected.space_id ? " active" : ""}`}
+                  onClick={() => setSelected({ ...selected, space_id: "" })}
+                >
+                  未绑定
+                </button>
+                {spaces.slice(0, 7).map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    className={`choice-chip${selected.space_id === s.id ? " active" : ""}`}
+                    onClick={() => setSelected({ ...selected, space_id: s.id })}
+                  >
+                    {s.name || s.id}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                className="btn primary"
+                style={{ marginTop: 12 }}
+                onClick={async () => {
+                  try {
+                    await api.upsertDevice({
+                      id: selected.id,
+                      scene_id: sceneId,
+                      space_id: selected.space_id,
+                      name: selected.name,
+                      kind: selected.kind,
+                      protocol: selected.protocol || "mqtt",
+                    });
+                    toast.push("已保存设备设置");
+                    load();
+                  } catch (e) {
+                    toast.push(String(e instanceof Error ? e.message : e));
+                  }
+                }}
+              >
+                保存设置
+              </button>
             </DrawerSection>
             <DrawerSection title="状态">
               <pre className="code-block">{JSON.stringify(selected.status || {}, null, 2)}</pre>

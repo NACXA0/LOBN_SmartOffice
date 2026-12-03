@@ -728,7 +728,7 @@ async def assist(body: AssistBody, request: Request, actor: Actor = Depends(requ
         "空间: " + ", ".join(f"{s['id']}(人≈{s['person_count']:.1f},armed={s['armed']})" for s in spaces),
         "告警: " + "; ".join(f"{a['kind']}:{a['title']}" for a in alerts[:5]),
         "窗口: " + "; ".join(f"{w['space_id']} {w['subject_id']}" for w in windows[:5]),
-    )
+    ]
     context = "\n".join(lines)
     ai = request.app.state.ai
     if not ai:

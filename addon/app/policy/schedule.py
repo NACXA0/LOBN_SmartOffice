@@ -1,14 +1,15 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
 from typing import Any
-
 import httpx
 
 from ..access import AccessArbiter, AccessRequest
 from ..backoff import ExpBackoff
+from ..cloud_hmac import make_headers
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -70,14 +71,26 @@ class ScheduleAdapter:
                 _LOGGER.warning("schedule pull failed; backoff %.0fs", delay)
             await asyncio.sleep(self.pull_interval_sec)
 
+    def _store_id(self) -> int:
+        return int(getattr(self.settings, "school_id", 1) or 1)
+
     async def pull(self) -> int:
         base = (self.settings.cloud_base_url or "").rstrip("/")
         if not base:
             return 0
+        path = "/internal/grants/pending"
+        url = f"{base}{path}"
+        headers = make_headers(
+            self.settings.cloud_hmac_secret,
+            "GET",
+            path,
+            b"",
+            store_id=self._store_id(),
+        )
         r = await self.http.get(
-            f"{base}/internal/grants/pending",
+            url,
             params={"within_minutes": 120},
-            headers={"X-Lobn-Relay-Token": self.settings.cloud_hmac_secret},
+            headers=headers,
             timeout=10.0,
         )
         if r.status_code >= 400:
@@ -129,11 +142,25 @@ class ScheduleAdapter:
         base = (self.settings.cloud_base_url or "").rstrip("/")
         if not base:
             return
+        path = f"/internal/grants/{grant_id}/ack"
+        body = json.dumps(
+            {"result": status, "command_id": command_id, "correlation_id": grant_id},
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
+        headers = make_headers(
+            self.settings.cloud_hmac_secret,
+            "POST",
+            path,
+            body,
+            store_id=self._store_id(),
+        )
+        headers["Content-Type"] = "application/json"
         try:
             await self.http.post(
-                f"{base}/internal/grants/{grant_id}/ack",
-                headers={"X-Lobn-Relay-Token": self.settings.cloud_hmac_secret},
-                json={"result": status, "command_id": command_id, "correlation_id": grant_id},
+                f"{base}{path}",
+                headers=headers,
+                content=body,
                 timeout=10.0,
             )
         except Exception:

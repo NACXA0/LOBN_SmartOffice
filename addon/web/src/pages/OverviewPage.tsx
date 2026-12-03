@@ -158,10 +158,12 @@ export function OverviewPage() {
       </div>
 
       <div className="card soft" style={{ marginTop: 14 }}>
-        <h3 className="card-title">运行时</h3>
+        <h3 className="card-title">链路与运行时</h3>
         <div className="runtime-grid">
           <span>模型 {d?.runtime.embedder_ready ? "就绪" : "未就绪"} · {d?.runtime.model_version || "—"}</span>
-          <span>MQTT {d?.runtime.mqtt_enabled ? d.runtime.mqtt_host : "关闭"}</span>
+          <span>MQTT {d?.runtime.mqtt_enabled ? d.runtime.mqtt_host || "已连接" : "未启用（门禁/ESPHome 指令无法下发）"}</span>
+          <span>云端 {d?.runtime.cloud_configured ? "已配置（预约/人脸同步）" : "未配置"}</span>
+          <span>AI {d?.runtime.ai_configured ? "已配置" : "未配置"}</span>
           <span>磁盘 {d?.runtime.disk_full ? "不足" : "正常"}</span>
           <span>库 {dbMb} MB · 会话 {d?.runtime.open_sessions ?? 0}</span>
         </div>
