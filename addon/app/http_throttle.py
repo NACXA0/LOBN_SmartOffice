@@ -51,7 +51,8 @@ class HttpThrottleMiddleware(BaseHTTPMiddleware):
         if path.startswith("/healthz") or path.startswith("/assets/") or path.endswith((".js", ".css", ".map", ".svg", ".png", ".jpg")):
             return await call_next(request)
         actor = (
-            request.headers.get("X-Hass-User-ID")
+            request.headers.get("X-Remote-User-Id")
+            or request.headers.get("X-Hass-User-ID")
             or request.headers.get("X-Lobn-User-Id")
             or (request.client.host if request.client else "anon")
         )

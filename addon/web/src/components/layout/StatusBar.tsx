@@ -23,7 +23,15 @@ export function StatusBar() {
   }, []);
 
   const ok = !!h?.ok;
-  const mqttOn = !!h?.mqtt_enabled;
+  const mqttEnabled = !!h?.mqtt_enabled;
+  const mqttConnected = h?.mqtt_connected !== false && mqttEnabled;
+  const mqttLabel = !h
+    ? "状态未知"
+    : !mqttEnabled
+      ? "未启用"
+      : mqttConnected
+        ? h.mqtt_host || "已连接"
+        : `重连中 (${h.mqtt_host || "broker"})`;
   return (
     <footer className="statusbar">
       <span className="pill">
@@ -31,8 +39,8 @@ export function StatusBar() {
         {h ? (ok ? "服务就绪" : "服务降级") : "无法连接服务"}
       </span>
       <span className="pill">
-        <span className={`dot ${mqttOn ? "ok" : "warn"}`} />
-        MQTT {mqttOn ? h?.mqtt_host || "已连接" : "未启用"}
+        <span className={`dot ${mqttConnected ? "ok" : mqttEnabled ? "warn" : "muted"}`} />
+        MQTT {mqttLabel}
       </span>
       <span className="pill">
         <span className={`dot ${h?.cloud_configured ? "ok" : "muted"}`} />

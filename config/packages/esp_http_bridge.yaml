@@ -1,0 +1,58 @@
+# 过渡：遗留 ESP32-S3+W5500 HTTP 固件桥接
+# grant 仍走 face_grant_mqtt → home/front_gate/door/command；本包只把 command 落到 HTTP。
+# 生产改 ESPHome 后删除本包。
+
+rest_command:
+  esp_front_gate_pulse:
+    url: "http://192.168.1.250:8080/v1/door/command"
+    method: POST
+    headers:
+      Authorization: !secret esp_door_token_header
+      Content-Type: "application/json"
+    payload: '{"schema":"door.command.v1","command_id":"{{ command_id }}","action":"open","seconds":{{ seconds }},"reason":"{{ reason }}","ts":{{ ts }}}'
+    content_type: "application/json"
+    verify_ssl: false
+    timeout: 5
+
+automation:
+  - id: mqtt_door_command_to_esp_http
+    alias: "过渡 · MQTT door/command → ESP HTTP"
+    mode: queued
+    max: 5
+    trigger:
+      - platform: mqtt
+        topic: home/front_gate/door/command
+    condition:
+      - condition: template
+        value_template: >
+          {% set p = trigger.payload_json %}
+          {% if p is mapping %}
+            {{ (p.action | default('') | lower) in ['open', 'pulse']
+               or (p.action | default('') | upper) == 'OPEN' }}
+          {% else %}
+            {{ trigger.payload | lower in ['open', 'pulse'] }}
+          {% endif %}
+    action:
+      - service: rest_command.esp_front_gate_pulse
+        data:
+          command_id: >-
+            {% set p = trigger.payload_json %}
+            {{ p.command_id if p is mapping and p.command_id else ('bridge-' ~ (now().timestamp() | int)) }}
+          seconds: >-
+            {% set p = trigger.payload_json %}
+            {{ (p.ttl_sec | default(p.seconds | default(3))) | int if p is mapping else 3 }}
+          reason: >-
+            {% set p = trigger.payload_json %}
+            {{ p.reason if p is mapping and p.reason else 'mqtt_bridge' }}
+          ts: "{{ now().timestamp() }}"
+
+  # MQTT 晚于 automation 启动时，重载以重新订阅
+  - id: reload_automations_on_mqtt_ready
+    alias: "过渡 · MQTT 就绪后重载自动化"
+    mode: single
+    trigger:
+      - platform: homeassistant
+        event: start
+    action:
+      - delay: "00:00:25"
+      - service: automation.reload

@@ -5,9 +5,10 @@ sensor:
     pin: ${pin_dht}
     model: DHT11
     temperature:
-      name: "Classroom temperature"
+      # MQTT: home/<room>/node/sensor/classroom_temperature/state
+      name: "Classroom Temperature"
       id: room_temperature
     humidity:
-      name: "Classroom humidity"
+      name: "Classroom Humidity"
       id: room_humidity
     update_interval: 30s

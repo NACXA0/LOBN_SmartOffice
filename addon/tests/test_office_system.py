@@ -92,10 +92,28 @@ def test_schedule_source(store: GalleryStore) -> None:
 def test_visitor_expiry(store: GalleryStore) -> None:
     store.upsert_person("v1", "访客", "accepted", enabled=True)
     store.set_person_visitor("v1", person_kind="visitor", valid_until=time.time() - 10)
-    n = store.expire_visitors()
-    assert n == 1
+    expired = store.expire_visitors()
+    assert len(expired) == 1
+    assert expired[0]["user_id"] == "v1"
     p = store.get_person("v1")
     assert p and not p.enabled
+
+
+def test_visitor_expiry_alerts_via_maintenance(tmp_path: Path) -> None:
+    from app.config import Settings
+    from app.maintenance import run_maintenance_once
+
+    store = GalleryStore(tmp_path / "v.sqlite3")
+    store.upsert_person("soon", "将到期", "accepted", enabled=True)
+    store.set_person_visitor("soon", person_kind="visitor", valid_until=time.time() + 3600)
+    store.upsert_person("gone", "已过期", "accepted", enabled=True)
+    store.set_person_visitor("gone", person_kind="visitor", valid_until=time.time() - 30)
+    settings = Settings(data_dir=tmp_path, audit_max_rows=100, session_ttl_sec=60)
+    stats = run_maintenance_once(store, settings)
+    assert stats["visitors"] == 1
+    assert stats["visitor_warnings"] >= 1
+    kinds = {a["kind"] for a in store.list_alerts(acked=False, limit=20)}
+    assert "visitor_expiry" in kinds
 
 
 def test_allowlist_empty_needs_force(store: GalleryStore) -> None:

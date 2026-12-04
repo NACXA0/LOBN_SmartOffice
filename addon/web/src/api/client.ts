@@ -77,6 +77,7 @@ export type Health = {
   model_version?: string;
   disk_full?: boolean;
   mqtt_enabled?: boolean;
+  mqtt_connected?: boolean;
   mqtt_host?: string;
   cloud_configured?: boolean;
   ai_configured?: boolean;
@@ -114,6 +115,7 @@ export type Dashboard = {
     embedder_ready: boolean;
     model_version?: string;
     mqtt_enabled?: boolean;
+    mqtt_connected?: boolean;
     mqtt_host?: string;
     disk_full?: boolean;
     open_sessions?: number;
@@ -225,7 +227,10 @@ export type SceneDevice = {
   name: string;
   kind: string;
   protocol: string;
+  host_id?: string;
+  config?: Record<string, unknown>;
   status: Record<string, unknown>;
+  quality?: string;
   online: boolean;
   last_seen_at?: number | null;
   updated_at: number;
@@ -247,12 +252,28 @@ declare global {
 
 function apiBase(): string {
   const q = new URLSearchParams(location.search).get("api");
-  const raw = (q || window.SMARTOFFICE_API || window.SMARTCENTER_API || "").replace(/\/$/, "");
-  return raw;
+  if (q) return q.replace(/\/$/, "");
+  const injected = (window.SMARTOFFICE_API || window.SMARTCENTER_API || "").replace(/\/$/, "");
+  if (injected) return injected;
+  // HA Ingress：必须钉在 /api/hassio_ingress/<token>，不能用当前路由末段当 API 根（否则 /healthz→HA 404）
+  const path = location.pathname || "/";
+  const ingress = path.match(/^(.*?\/api\/hassio_ingress\/[^/]+)/);
+  if (ingress) return ingress[1];
+  // 本地 / 反代：HashRouter 下 pathname 即文档根
+  let base = path;
+  if (base.endsWith(".html")) base = base.replace(/\/[^/]+$/, "/");
+  if (!base.endsWith("/")) {
+    const i = base.lastIndexOf("/");
+    base = i <= 0 ? "/" : base.slice(0, i + 1);
+  }
+  if (base === "/") return "";
+  return base.replace(/\/$/, "");
 }
 
 export function apiUrl(path: string): string {
-  return `${apiBase()}${path}`;
+  const base = apiBase();
+  const p = path.startsWith("/") ? path : `/${path}`;
+  return base ? `${base}${p}` : p;
 }
 
 async function json<T>(path: string, init?: RequestInit): Promise<T> {
@@ -468,9 +489,27 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     }),
-  listAlerts: (acked: boolean | null = false) => {
+  bootstrapScene: (
+    id: string,
+    body?: { space_id?: string; include_camera?: boolean; include_climate?: boolean; include_door?: boolean },
+  ) =>
+    json<{ ok: boolean; space_id: string; devices: SceneDevice[] }>(
+      `/api/scenes/${encodeURIComponent(id)}/bootstrap`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body || {}),
+      },
+    ),
+  listAlerts: (
+    acked: boolean | null = false,
+    opts?: { kind?: string; space_id?: string; limit?: number },
+  ) => {
     const qs = new URLSearchParams();
     if (acked !== null) qs.set("acked", String(acked));
+    if (opts?.kind) qs.set("kind", opts.kind);
+    if (opts?.space_id) qs.set("space_id", opts.space_id);
+    if (opts?.limit) qs.set("limit", String(opts.limit));
     return json<{ items: AlertRow[] }>(`/api/alerts?${qs}`);
   },
   ackAlert: (id: number) => json(`/api/alerts/${id}/ack`, { method: "POST" }),
@@ -541,12 +580,49 @@ export const api = {
     name?: string;
     kind?: string;
     protocol?: string;
+    host_id?: string;
+    config?: Record<string, unknown>;
   }) =>
     json<SceneDevice>("/api/devices", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     }),
+  attachDevice: (id: string, host_id: string) =>
+    json<SceneDevice>(`/api/devices/${encodeURIComponent(id)}/attach`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ host_id }),
+    }),
+  saveDevices: (body: {
+    scene_id: string;
+    devices: {
+      id: string;
+      scene_id?: string;
+      space_id?: string;
+      name?: string;
+      kind?: string;
+      protocol?: string;
+      host_id?: string;
+      config?: Record<string, unknown>;
+    }[];
+    delete_ids?: string[];
+  }) =>
+    json<{ ok: boolean; items: SceneDevice[]; updated_at: number }>("/api/devices/save", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  addSceneEsp: (sceneId: string, body?: { space_id?: string; name?: string }) =>
+    json<SceneDevice>(`/api/scenes/${encodeURIComponent(sceneId)}/esp`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body || {}),
+    }),
+  deviceHistory: (id: string, limit = 50) =>
+    json<{ items: { id: number; value: unknown; quality: string; created_at: number }[] }>(
+      `/api/devices/${encodeURIComponent(id)}/history?limit=${limit}`,
+    ),
   deleteDevice: (id: string) =>
     json<{ ok: boolean }>(`/api/devices/${encodeURIComponent(id)}`, { method: "DELETE" }),
   deviceHeartbeat: (id: string, body: Record<string, unknown>) =>

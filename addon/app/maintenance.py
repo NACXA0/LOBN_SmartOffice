@@ -124,8 +124,49 @@ def run_maintenance_once(
     stats["grants"] = store.prune_grants_seen(max_age_hours=settings.grants_seen_max_age_hours)
     stats["rfid_seen"] = store.prune_rfid_seen(max_age_hours=settings.grants_seen_max_age_hours)
     stats["policy"] = store.prune_policy_windows()
-    stats["visitors"] = store.expire_visitors()
+    expired = store.expire_visitors()
+    stats["visitors"] = len(expired)
+    warn_n = 0
+
+    def _alert_once(latch_key: str, *, severity: str, title: str, detail: dict[str, Any]) -> bool:
+        try:
+            open_items = store.list_alerts(acked=False, kind="visitor_expiry", limit=200)
+            if any((a.get("latch_key") or "") == latch_key for a in open_items):
+                return False
+            store.insert_alert(
+                space_id="",
+                kind="visitor_expiry",
+                severity=severity,
+                title=title,
+                detail=detail,
+                latch_key=latch_key,
+            )
+            return True
+        except Exception:
+            _LOGGER.debug("visitor alert skip", exc_info=True)
+            return False
+
+    for v in store.visitors_nearing_expiry(within_hours=24.0):
+        if _alert_once(
+            f"visitor_warn:{v['user_id']}",
+            severity="info",
+            title=f"访客即将到期 · {v['display_name']}",
+            detail={"user_id": v["user_id"], "valid_until": v["valid_until"], "phase": "soon"},
+        ):
+            warn_n += 1
+    for v in expired:
+        _alert_once(
+            f"visitor_expired:{v['user_id']}",
+            severity="warn",
+            title=f"访客已到期停用 · {v['display_name']}",
+            detail={"user_id": v["user_id"], "valid_until": v.get("valid_until"), "phase": "expired"},
+        )
+    stats["visitor_warnings"] = warn_n
     stats["cooldowns"] = store.prune_expired_cooldowns()
+    try:
+        stats["device_history"] = store.prune_device_history()
+    except Exception:
+        stats["device_history"] = 0
     if sessions is not None:
         stats["sessions"] = sessions.expire_stale(settings.session_ttl_sec)
     if matcher is not None:

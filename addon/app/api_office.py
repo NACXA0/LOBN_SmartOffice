@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from typing import Any
 
@@ -284,6 +285,160 @@ async def scene_detail(scene_id: str, request: Request, actor: Actor = Depends(r
     return {**sc, "spaces": spaces, "recent_visits": visits}
 
 
+class SceneBootstrapBody(BaseModel):
+    """一键登记教室总控：ESP 门控 + DHT11 + 空间摄像头。"""
+
+    space_id: str = ""
+    include_camera: bool = True
+    include_climate: bool = True
+    include_door: bool = True
+
+
+@router.post("/api/scenes/{scene_id}/bootstrap")
+async def bootstrap_scene(
+    scene_id: str, body: SceneBootstrapBody, request: Request, actor: Actor = Depends(require_staff)
+) -> dict:
+    store = request.app.state.store
+    sc = store.get_scene(scene_id)
+    if not sc:
+        raise HTTPException(404, "not_found")
+    spaces = store.list_spaces()
+    space_id = (body.space_id or "").strip()
+    if not space_id:
+        bound = list(sc.get("space_ids") or [])
+        space_id = bound[0] if bound else (spaces[0]["id"] if spaces else "")
+    if not space_id or not store.get_space(space_id):
+        raise HTTPException(400, "space_required")
+    ids = list(dict.fromkeys([*(sc.get("space_ids") or []), space_id]))
+    store.upsert_scene(
+        scene_id,
+        name=str(sc.get("name") or scene_id),
+        kind=str(sc.get("kind") or "fire_classroom"),
+        adapter=str(sc.get("adapter") or "local"),
+        space_ids=ids,
+        enabled=bool(sc.get("enabled", True)),
+    )
+    space = store.get_space(space_id) or {}
+    # 门口空间缺摄像头时补默认监控源（与 options.door_cameras 对齐）
+    if body.include_camera and not space.get("camera"):
+        cams = list(getattr(request.app.state.settings, "door_cameras", None) or [])
+        cam = cams[0] if cams else "front_desk"
+        store.upsert_space(
+            space_id,
+            name=str(space.get("name") or space_id),
+            kind=str(space.get("kind") or "door"),
+            camera=cam,
+            door_node=str(space.get("door_node") or space_id),
+        )
+        space = store.get_space(space_id) or space
+    from .topology import PRESET_CLASSROOM_S3, ensure_camera_channels_spec, merge_config
+
+    created: list[dict] = []
+    esp_id = f"esp-{space_id}"
+    esp = store.upsert_scene_device(
+        esp_id,
+        scene_id=scene_id,
+        space_id=space_id,
+        name=f"{space.get('name') or space_id} 总控 ESP",
+        kind="esp",
+        protocol="mqtt",
+        host_id="",
+        config={
+            "preset": PRESET_CLASSROOM_S3["id"],
+            "board": "esp32-s3",
+            "pins": dict(PRESET_CLASSROOM_S3["pins"]),
+        },
+    )
+    created.append(esp)
+    # 兼容旧 id：若曾登记 esp-*-door 作为主机，迁移子设备到 esp_id 后删除旧主机
+    legacy = store.get_scene_device(f"esp-{space_id}-door")
+    if legacy and legacy.get("kind") in ("esp", "controller", "door") and legacy["id"] != esp_id:
+        for d in store.list_scene_devices(scene_id=scene_id, limit=500):
+            if d.get("host_id") == legacy["id"]:
+                store.attach_scene_device(d["id"], esp_id)
+        store.delete_scene_device(legacy["id"])
+    if body.include_door:
+        created.append(
+            store.upsert_scene_device(
+                f"esp-{space_id}-relay",
+                scene_id=scene_id,
+                space_id=space_id,
+                name=f"{space.get('name') or space_id} 门控",
+                kind="relay",
+                protocol="mqtt",
+                host_id=esp_id,
+                config=merge_config(
+                    {"pins": {"relay": PRESET_CLASSROOM_S3["pins"]["relay"]}, "preset": PRESET_CLASSROOM_S3["id"]},
+                    kind="relay",
+                ),
+            )
+        )
+        created.append(
+            store.upsert_scene_device(
+                f"esp-{space_id}-contact",
+                scene_id=scene_id,
+                space_id=space_id,
+                name=f"{space.get('name') or space_id} 门磁",
+                kind="contact",
+                protocol="mqtt",
+                host_id=esp_id,
+                config=merge_config(
+                    {"pins": {"contact": PRESET_CLASSROOM_S3["pins"]["contact"]}, "preset": PRESET_CLASSROOM_S3["id"]},
+                    kind="contact",
+                ),
+            )
+        )
+    if body.include_climate:
+        created.append(
+            store.upsert_scene_device(
+                f"esp-{space_id}-climate",
+                scene_id=scene_id,
+                space_id=space_id,
+                name=f"{space.get('name') or space_id} DHT11",
+                kind="climate",
+                protocol="mqtt",
+                host_id=esp_id,
+                config=merge_config(
+                    {"pins": {"dht": PRESET_CLASSROOM_S3["pins"]["dht"]}, "preset": PRESET_CLASSROOM_S3["id"]},
+                    kind="climate",
+                ),
+            )
+        )
+    if body.include_camera and space.get("camera"):
+        cam_id = f"cam-{space['camera']}"
+        cam = store.upsert_scene_device(
+            cam_id,
+            scene_id=scene_id,
+            space_id=space_id,
+            name=f"监控 {space['camera']}",
+            kind="camera",
+            protocol="mqtt",
+            host_id="",
+            config={"camera": space["camera"]},
+        )
+        created.append(cam)
+        for spec in ensure_camera_channels_spec(cam):
+            created.append(
+                store.upsert_scene_device(
+                    spec["id"],
+                    scene_id=spec["scene_id"],
+                    space_id=spec["space_id"],
+                    name=spec["name"],
+                    kind=spec["kind"],
+                    protocol=spec["protocol"],
+                    host_id=spec["host_id"],
+                    config=spec["config"],
+                )
+            )
+    return {
+        "ok": True,
+        "scene_id": scene_id,
+        "space_id": space_id,
+        "space_ids": ids,
+        "devices": created,
+    }
+
+
 @router.post("/api/spaces/{space_id}/arm")
 async def set_arm(space_id: str, body: ArmBody, request: Request, actor: Actor = Depends(require_staff)) -> dict:
     if not request.app.state.store.get_space(space_id):
@@ -322,7 +477,7 @@ async def space_preview(space_id: str, request: Request, actor: Actor = Depends(
 @router.get("/api/alerts")
 async def list_alerts(
     request: Request,
-    acked: bool | None = False,
+    acked: bool | None = None,
     kind: str | None = None,
     space_id: str | None = None,
     limit: int = 50,
@@ -517,8 +672,25 @@ class SceneDeviceBody(BaseModel):
     scene_id: str = ""
     space_id: str = ""
     name: str = ""
-    kind: str = Field(default="panel", pattern="^(panel|controller|sensor|custom)$")
+    kind: str = Field(
+        default="panel",
+        pattern="^(panel|controller|esp|sensor|climate|camera|door|relay|contact|pir|rfid|button|channel|custom)$",
+    )
     protocol: str = Field(default="mqtt", pattern="^(mqtt|http)$")
+    host_id: str = ""
+    config: dict[str, Any] = Field(default_factory=dict)
+
+
+class DeviceAttachBody(BaseModel):
+    host_id: str = ""
+
+
+class DeviceSaveBody(BaseModel):
+    """整批保存拓扑草稿。"""
+
+    scene_id: str
+    devices: list[SceneDeviceBody] = Field(default_factory=list)
+    delete_ids: list[str] = Field(default_factory=list)
 
 
 class DeviceHeartbeatBody(BaseModel):
@@ -530,6 +702,11 @@ class DeviceHeartbeatBody(BaseModel):
     kind: str = ""
 
 
+class SceneEspBody(BaseModel):
+    space_id: str = ""
+    name: str = ""
+
+
 @router.get("/api/devices")
 async def list_devices(
     request: Request,
@@ -539,7 +716,6 @@ async def list_devices(
     actor: Actor = Depends(require_staff),
 ) -> dict:
     store = request.app.state.store
-    # 先批量标离线，禁止轮询时逐条写
     store.mark_devices_stale(stale_after_sec=120.0)
     return {
         "items": store.list_scene_devices(
@@ -554,17 +730,165 @@ async def list_devices(
 async def upsert_device(
     body: SceneDeviceBody, request: Request, actor: Actor = Depends(require_staff)
 ) -> dict:
+    from .topology import (
+        MAX_DEVICES_PER_SCENE,
+        find_gpio_conflicts,
+        normalize_kind,
+        validate_attach,
+    )
+
     did = body.id.strip()
     if not did:
         raise HTTPException(400, "id_required")
-    return request.app.state.store.upsert_scene_device(
+    store = request.app.state.store
+    kind = normalize_kind(body.kind)
+    scene_id = body.scene_id.strip()
+    if scene_id:
+        existing = store.list_scene_devices(scene_id=scene_id, limit=500)
+        if not store.get_scene_device(did) and len(existing) >= MAX_DEVICES_PER_SCENE:
+            raise HTTPException(400, "scene_device_limit")
+        hosts = {d["id"]: d for d in existing}
+        probe = {"id": did, "kind": kind, "host_id": body.host_id}
+        err = validate_attach(device=probe, host_id=body.host_id, hosts=hosts)
+        if err:
+            raise HTTPException(400, err)
+    row = store.upsert_scene_device(
         did,
         scene_id=body.scene_id,
         space_id=body.space_id,
         name=body.name,
-        kind=body.kind,
+        kind=kind,
         protocol=body.protocol,
+        host_id=body.host_id,
+        config=body.config or {},
     )
+    if scene_id:
+        conflicts = find_gpio_conflicts(store.list_scene_devices(scene_id=scene_id, limit=500))
+        if conflicts:
+            raise HTTPException(400, detail={"reason": "gpio_conflict", "conflicts": conflicts})
+    return row
+
+
+@router.patch("/api/devices/{device_id}/attach")
+async def attach_device(
+    device_id: str, body: DeviceAttachBody, request: Request, actor: Actor = Depends(require_staff)
+) -> dict:
+    from .topology import validate_attach
+
+    store = request.app.state.store
+    dev = store.get_scene_device(device_id)
+    if not dev:
+        raise HTTPException(404, "not_found")
+    scene_id = str(dev.get("scene_id") or "")
+    hosts = {d["id"]: d for d in store.list_scene_devices(scene_id=scene_id, limit=500)} if scene_id else {}
+    err = validate_attach(device=dev, host_id=body.host_id, hosts=hosts)
+    if err:
+        raise HTTPException(400, err)
+    return store.attach_scene_device(device_id, body.host_id)
+
+
+@router.post("/api/devices/save")
+async def save_devices(body: DeviceSaveBody, request: Request, actor: Actor = Depends(require_staff)) -> dict:
+    """拓扑草稿整批落库：校验挂载与 GPIO 冲突。"""
+    from .topology import MAX_DEVICES_PER_SCENE, find_gpio_conflicts, normalize_kind, validate_attach
+
+    store = request.app.state.store
+    scene_id = body.scene_id.strip()
+    if not scene_id or not store.get_scene(scene_id):
+        raise HTTPException(404, "not_found")
+    for did in body.delete_ids:
+        store.delete_scene_device(did.strip())
+    draft_rows: list[dict] = []
+    for item in body.devices:
+        did = item.id.strip()
+        if not did:
+            continue
+        kind = normalize_kind(item.kind)
+        draft_rows.append(
+            {
+                "id": did,
+                "kind": kind,
+                "host_id": item.host_id,
+                "config": item.config or {},
+                "scene_id": scene_id,
+                "space_id": item.space_id,
+                "name": item.name,
+                "protocol": item.protocol,
+            }
+        )
+    if len(draft_rows) > MAX_DEVICES_PER_SCENE:
+        raise HTTPException(400, "scene_device_limit")
+    hosts = {d["id"]: d for d in draft_rows if normalize_kind(d["kind"]) in ("esp", "controller", "camera")}
+    for d in draft_rows:
+        err = validate_attach(device=d, host_id=str(d.get("host_id") or ""), hosts=hosts)
+        if err:
+            raise HTTPException(400, err)
+    conflicts = find_gpio_conflicts(draft_rows)
+    if conflicts:
+        raise HTTPException(400, detail={"reason": "gpio_conflict", "conflicts": conflicts})
+    saved = []
+    for d in draft_rows:
+        saved.append(
+            store.upsert_scene_device(
+                d["id"],
+                scene_id=scene_id,
+                space_id=str(d.get("space_id") or ""),
+                name=str(d.get("name") or ""),
+                kind=str(d.get("kind") or "custom"),
+                protocol=str(d.get("protocol") or "mqtt"),
+                host_id=str(d.get("host_id") or ""),
+                config=d.get("config") if isinstance(d.get("config"), dict) else {},
+            )
+        )
+    return {"ok": True, "items": saved, "updated_at": time.time()}
+
+
+@router.post("/api/scenes/{scene_id}/esp")
+async def add_scene_esp(
+    scene_id: str, body: SceneEspBody, request: Request, actor: Actor = Depends(require_staff)
+) -> dict:
+    from .topology import MAX_DEVICES_PER_SCENE, PRESET_CLASSROOM_S3
+
+    store = request.app.state.store
+    sc = store.get_scene(scene_id)
+    if not sc:
+        raise HTTPException(404, "not_found")
+    existing = store.list_scene_devices(scene_id=scene_id, limit=500)
+    if len(existing) >= MAX_DEVICES_PER_SCENE:
+        raise HTTPException(400, "scene_device_limit")
+    space_id = (body.space_id or "").strip()
+    if not space_id:
+        bound = list(sc.get("space_ids") or [])
+        space_id = bound[0] if bound else ""
+    n = 1 + sum(1 for d in existing if d.get("kind") == "esp")
+    esp_id = f"esp-{space_id or scene_id}-{n}" if space_id else f"esp-{scene_id}-{n}"
+    # 避免碰撞
+    while store.get_scene_device(esp_id):
+        n += 1
+        esp_id = f"esp-{space_id or scene_id}-{n}"
+    return store.upsert_scene_device(
+        esp_id,
+        scene_id=scene_id,
+        space_id=space_id,
+        name=(body.name or "").strip() or f"ESP {n}",
+        kind="esp",
+        protocol="mqtt",
+        host_id="",
+        config={
+            "preset": PRESET_CLASSROOM_S3["id"],
+            "board": "esp32-s3",
+            "pins": dict(PRESET_CLASSROOM_S3["pins"]),
+        },
+    )
+
+
+@router.get("/api/devices/{device_id}/history")
+async def device_history(
+    device_id: str, request: Request, limit: int = 50, actor: Actor = Depends(require_staff)
+) -> dict:
+    if not request.app.state.store.get_scene_device(device_id):
+        raise HTTPException(404, "not_found")
+    return {"items": request.app.state.store.list_device_history(device_id, limit=limit)}
 
 
 @router.delete("/api/devices/{device_id}")

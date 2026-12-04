@@ -200,6 +200,34 @@ class PresenceLoop:
             avg = sum(hist) / max(1, len(hist))
             peak = max(hist) if hist else 0.0
             self.store.set_space_person_count(space["id"], avg)
+            # 拓扑：在场 / 画面通道
+            if cam:
+                cam_id = f"cam-{cam}"
+                self.store.touch_scene_device(
+                    cam_id,
+                    status={"camera": cam, "preview": "online", "person_count": avg},
+                    online=True,
+                    space_id=str(space["id"]),
+                    kind="camera",
+                    name=f"监控 {cam}",
+                )
+                self.store.touch_scene_device(
+                    f"{cam_id}__presence",
+                    status={"value": int(round(avg)), "channel": "presence"},
+                    online=True,
+                    space_id=str(space["id"]),
+                    kind="channel",
+                    host_id=cam_id,
+                    name=f"监控 {cam} · 在场",
+                )
+                self.store.touch_scene_device(
+                    f"{cam_id}__preview",
+                    status={"value": "在线", "channel": "preview"},
+                    online=True,
+                    space_id=str(space["id"]),
+                    kind="channel",
+                    host_id=cam_id,
+                )
             await self.bus.publish(
                 f"business/analytics/{space['id']}",
                 {
@@ -222,6 +250,24 @@ class PresenceLoop:
                         detail={"reason": why, "count": count},
                     )
                 )
+                if cam:
+                    self.store.touch_scene_device(
+                        f"cam-{cam}__dwell",
+                        status={"value": "滞留", "channel": "dwell"},
+                        online=True,
+                        space_id=str(space["id"]),
+                        kind="channel",
+                        host_id=f"cam-{cam}",
+                    )
+            elif cam:
+                self.store.touch_scene_device(
+                    f"cam-{cam}__dwell",
+                    status={"value": "正常", "channel": "dwell"},
+                    online=True,
+                    space_id=str(space["id"]),
+                    kind="channel",
+                    host_id=f"cam-{cam}",
+                )
             if empty and has_leftover(dets):
                 lk = f"{space['id']}:leftover:{why}"
                 if lk not in self._leftover_done:
@@ -235,6 +281,24 @@ class PresenceLoop:
                             camera=cam,
                         )
                     )
+                    if cam:
+                        self.store.touch_scene_device(
+                            f"cam-{cam}__leftover",
+                            status={"value": "有遗留", "channel": "leftover"},
+                            online=True,
+                            space_id=str(space["id"]),
+                            kind="channel",
+                            host_id=f"cam-{cam}",
+                        )
+            elif cam:
+                self.store.touch_scene_device(
+                    f"cam-{cam}__leftover",
+                    status={"value": "正常", "channel": "leftover"},
+                    online=True,
+                    space_id=str(space["id"]),
+                    kind="channel",
+                    host_id=f"cam-{cam}",
+                )
             if not empty:
                 # 清空该空间遗留锁存记录以便下次窗口
                 self._leftover_done = {k for k in self._leftover_done if not k.startswith(f"{space['id']}:")}

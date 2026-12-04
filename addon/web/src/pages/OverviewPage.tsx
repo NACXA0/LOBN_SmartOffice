@@ -60,7 +60,7 @@ export function OverviewPage() {
       </div>
 
       <div className="kpi-grid">
-        <Link to="/audit?tab=alerts" className="kpi kpi-link warn">
+        <Link to="/alerts" className="kpi kpi-link warn">
           <div className="kpi-ico"><AlertTriangle size={18} /></div>
           <div>
             <div className="kpi-label">待处理告警</div>
@@ -161,7 +161,16 @@ export function OverviewPage() {
         <h3 className="card-title">链路与运行时</h3>
         <div className="runtime-grid">
           <span>模型 {d?.runtime.embedder_ready ? "就绪" : "未就绪"} · {d?.runtime.model_version || "—"}</span>
-          <span>MQTT {d?.runtime.mqtt_enabled ? d.runtime.mqtt_host || "已连接" : "未启用（门禁/ESPHome 指令无法下发）"}</span>
+          <span>
+            MQTT{" "}
+            {!d
+              ? "—"
+              : !d.runtime.mqtt_enabled
+                ? "未启用（门禁指令无法下发）"
+                : d.runtime.mqtt_connected === false
+                  ? `重连中 · ${d.runtime.mqtt_host || "broker"}`
+                  : d.runtime.mqtt_host || "已连接"}
+          </span>
           <span>云端 {d?.runtime.cloud_configured ? "已配置（预约/人脸同步）" : "未配置"}</span>
           <span>AI {d?.runtime.ai_configured ? "已配置" : "未配置"}</span>
           <span>磁盘 {d?.runtime.disk_full ? "不足" : "正常"}</span>

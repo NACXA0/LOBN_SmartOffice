@@ -162,7 +162,7 @@ async def lifespan(app: FastAPI):
         Image.fromarray(rgb).save(path, format="JPEG", quality=75)
         return str(path)
 
-    alerts = AlertBus(store, grab_frame=grab_alert_frame)
+    alerts = AlertBus(store, grab_frame=grab_alert_frame, mqtt_bus=bus)
     presence = PresenceLoop(store, settings, detector, alerts, arming, env, bus)
     schedule = ScheduleAdapter(store, settings, arbiter, http)
     cloud = CloudClient(
@@ -210,9 +210,100 @@ async def lifespan(app: FastAPI):
             if node and state:
                 await presence.on_door_state(node, state)
                 await cloud_door.on_door_state(node, state)
+                now_ts = __import__("time").time()
+                # 一级 ESP + 二级门磁/继电器
+                esp_id = f"esp-{node}"
+                esp_prev = store.get_scene_device(esp_id) or store.get_scene_device(f"esp-{node}-door") or {}
+                store.touch_scene_device(
+                    esp_id if store.get_scene_device(esp_id) else (esp_prev.get("id") or esp_id),
+                    status={"door": state, "room_id": node, "updated_at": now_ts},
+                    online=True,
+                    space_id=str(esp_prev.get("space_id") or node),
+                    name=str(esp_prev.get("name") or f"{node} 总控 ESP"),
+                    kind="esp",
+                )
+                contact_id = f"esp-{node}-contact"
+                store.touch_scene_device(
+                    contact_id,
+                    status={"door": state, "value": state, "updated_at": now_ts},
+                    online=True,
+                    space_id=str(esp_prev.get("space_id") or node),
+                    name=str((store.get_scene_device(contact_id) or {}).get("name") or f"{node} 门磁"),
+                    kind="contact",
+                    host_id=esp_id if store.get_scene_device(esp_id) else None,
+                )
             return
         if "/rfid/event" in topic:
             await presence.on_rfid_event(payload)
+            # 拓扑读卡过程值
+            tag = str(payload.get("tag_id") or "")
+            room = str(payload.get("room") or payload.get("gate") or "")
+            if room:
+                for d in store.list_scene_devices(limit=500):
+                    if d.get("kind") == "rfid" and (
+                        d.get("space_id") == room or str(d.get("id") or "").endswith(room)
+                    ):
+                        store.touch_scene_device(
+                            d["id"],
+                            status={**(d.get("status") or {}), "tag_id": tag, "value": tag or "无卡"},
+                            online=True,
+                        )
+            return
+        # home/<room>/node/sensor/<name>/state — ESPHome DHT 等
+        if topic.startswith("home/") and "/node/sensor/" in topic and topic.endswith("/state"):
+            parts = topic.split("/")
+            # home / room / node / sensor / name / state
+            if len(parts) >= 6:
+                room = parts[1]
+                sensor = parts[4]
+                raw = payload.get("raw", payload)
+                val = raw if not isinstance(raw, dict) else raw.get("state", raw)
+                device_id = f"esp-{room}-climate"
+                prev = store.get_scene_device(device_id) or {}
+                status = dict(prev.get("status") or {})
+                status[sensor] = val
+                # 统一键
+                sl = sensor.lower()
+                if "temp" in sl:
+                    status["temperature"] = val
+                    status["classroom_temperature"] = val
+                if "humid" in sl:
+                    status["humidity"] = val
+                    status["classroom_humidity"] = val
+                status["room_id"] = room
+                status["updated_at"] = __import__("time").time()
+                esp_id = f"esp-{room}"
+                touched = store.touch_scene_device(
+                    device_id,
+                    status=status,
+                    online=True,
+                    space_id=str(prev.get("space_id") or room),
+                    name=str(prev.get("name") or f"{room} 温湿度"),
+                    kind="climate",
+                    host_id=esp_id if store.get_scene_device(esp_id) else (str(prev.get("host_id") or "") or None),
+                )
+                if store.get_scene_device(esp_id):
+                    store.touch_scene_device(esp_id, status={"room_id": room}, online=True)
+                # 越限只告警，不改开门/布防；AlertBus 去抖
+                lim = str((touched.get("status") or {}).get("limit") or "")
+                if lim in ("high", "low"):
+                    await alerts.emit(
+                        Alert(
+                            kind="ops",
+                            space_id=str(touched.get("space_id") or room),
+                            title=f"温湿度{'过高' if lim == 'high' else '过低'}",
+                            severity="warn",
+                            detail={
+                                "device_id": device_id,
+                                "limit": lim,
+                                "temperature": (touched.get("status") or {}).get("temperature"),
+                            },
+                            latch_key=f"{device_id}:limit:{lim}",
+                        )
+                    )
+                elif not lim and prev.get("status", {}).get("limit"):
+                    alerts.clear_latch(f"{device_id}:limit:high")
+                    alerts.clear_latch(f"{device_id}:limit:low")
             return
         # classroom/<scene>/device/<id>/state — 非 ESPHome 专有设备
         if topic.startswith("classroom/") and "/device/" in topic and topic.endswith("/state"):
@@ -265,6 +356,39 @@ async def lifespan(app: FastAPI):
                 store.audit(None, camera, 0.0, "skip", {"reason": "go2rtc_empty"})
                 return
             result = await asyncio.to_thread(matcher.match_frames, camera, frames, event_id)
+            # 智能监控通道：画面在线 + 人脸过程值
+            cam_dev_id = f"cam-{camera}"
+            store.touch_scene_device(
+                cam_dev_id,
+                status={"camera": camera, "preview": "online"},
+                online=True,
+                name=f"监控 {camera}",
+                kind="camera",
+            )
+            face_ch = f"{cam_dev_id}__face"
+            preview_ch = f"{cam_dev_id}__preview"
+            face_label = "无"
+            if result.user_id:
+                person = store.get_person(result.user_id)
+                face_label = (person.display_name if person else result.user_id) or result.user_id
+                if result.decision == "deny" and result.reason in ("stranger", "sighted_new"):
+                    face_label = "陌生人"
+            store.touch_scene_device(
+                preview_ch,
+                status={"value": "在线", "channel": "preview"},
+                online=True,
+                kind="channel",
+                host_id=cam_dev_id,
+                name=f"监控 {camera} · 画面",
+            )
+            store.touch_scene_device(
+                face_ch,
+                status={"value": face_label, "user_id": result.user_id, "channel": "face"},
+                online=True,
+                kind="channel",
+                host_id=cam_dev_id,
+                name=f"监控 {camera} · 人脸",
+            )
             if result.user_id and result.decision in ("request", "deny"):
                 await _push_face_status(settings, result.user_id, store, client=app.state.http)
             # 云端 AND 模式目击（数字 user_id）；失败不影响本地开门
@@ -279,16 +403,23 @@ async def lifespan(app: FastAPI):
             access_mode = str(cam_space.get("access_mode") or "face")
 
             if result.decision == "request" and result.request:
+                from .access_policy import evaluate_access_mode, space_has_active_windows
+
                 uid = result.request.user_id
                 door = str(cam_space.get("door_node") or result.request.door or space_id)
-                # 里门常开：识别与造访已在 match 内完成，这里只跳过 grant
-                if access_mode == "always_open":
+                allow, mode_reason = evaluate_access_mode(
+                    access_mode,
+                    armed=bool(cam_space.get("armed")),
+                    has_schedule_window=space_has_active_windows(store, space_id, door),
+                )
+                if not allow:
+                    audit_result = "skip" if mode_reason == "always_open" else "deny"
                     store.audit(
                         uid,
                         camera,
                         result.similarity,
-                        "skip",
-                        {"reason": "always_open", "space_id": space_id},
+                        audit_result,
+                        {"reason": mode_reason, "space_id": space_id, "access_mode": access_mode},
                     )
                     return
                 if not store.person_allowed_in_space(uid, space_id) and not store.person_allowed_in_space(
@@ -426,13 +557,16 @@ async def healthz(request: Request) -> JSONResponse:
         request.app.state.disk_full = refresh_disk_full(settings)
     except Exception:
         pass
-    code = 200 if emb.ready and not request.app.state.disk_full else 503
+    # 始终 200：降级态仍需把 mqtt/云端状态交给工作台；就绪用 ok 字段表达
     body: dict[str, Any] = {
         "ok": emb.ready and not request.app.state.disk_full,
         "embedder_ready": emb.ready,
         "model_version": emb.model_version,
+        "embedder_backend": getattr(emb, "backend", "mock"),
+        "embedder_error": getattr(emb, "load_error", "") or "",
         "disk_full": request.app.state.disk_full,
         "mqtt_enabled": bus.enabled,
+        "mqtt_connected": bool(getattr(bus, "connected", False)),
         "mqtt_host": bus.host if bus.enabled else "off",
         "cloud_configured": bool(
             (settings.cloud_base_url or "").strip() and (settings.cloud_hmac_secret or "").strip()
@@ -444,7 +578,7 @@ async def healthz(request: Request) -> JSONResponse:
         body["open_sessions"] = len(getattr(request.app.state.sessions, "_sessions", {}))
     except Exception:
         pass
-    return JSONResponse(body, status_code=code)
+    return JSONResponse(body, status_code=200)
 
 
 def _person_item(p, store: GalleryStore | None = None) -> dict:
@@ -609,6 +743,7 @@ async def stats_dashboard(request: Request, actor: Actor = Depends(require_staff
         "embedder_ready": emb.ready,
         "model_version": emb.model_version,
         "mqtt_enabled": bus.enabled,
+        "mqtt_connected": bool(getattr(bus, "connected", False)),
         "mqtt_host": bus.host if bus.enabled else "off",
         "disk_full": bool(request.app.state.disk_full),
         "open_sessions": len(getattr(request.app.state.sessions, "_sessions", {})),

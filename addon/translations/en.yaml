@@ -1,0 +1,175 @@
+---
+configuration:
+  school_id:
+    name: School / site ID
+    description: >-
+      Numeric tenant/site id for cloud sync. Key: school_id.
+      Default 1. Typical single-site: 1. Range: positive int. Identifier only.
+
+  door_cameras:
+    name: Door cameras
+    description: >-
+      Frigate/go2rtc camera names for door matching. Key: door_cameras.
+      Default front_desk. Must match NVR stream names.
+
+  door_zones:
+    name: Door zones
+    description: >-
+      Frigate zone names that gate door events. Key: door_zones.
+      Default empty = full frame. Smaller zones miss events; larger ones false-trigger.
+
+  door_node:
+    name: Door node ID
+    description: >-
+      Logical door node for MQTT/space grants. Key: door_node. Default front_gate.
+
+  match_threshold:
+    name: Match threshold
+    description: >-
+      Face similarity required to grant access. Key: match_threshold.
+      Default 0.42; typical 0.38–0.50. Range 0.05–0.95, step ~0.01.
+      Higher = stricter (fewer false grants, more false rejects). Closer to 1 = near-perfect match.
+
+  verify_threshold:
+    name: Verify threshold
+    description: >-
+      Stricter second-check threshold. Key: verify_threshold.
+      Default 0.48; usually 0.05–0.10 above match. Range 0.05–0.95, step ~0.01.
+      Higher = stricter verify. Keep ≥ match_threshold.
+
+  cooldown_sec:
+    name: Grant cooldown (sec)
+    description: >-
+      Suppress repeat grants for the same person. Key: cooldown_sec.
+      Default 30; typical 15–60. Range 0–600, step 1.
+      Higher = less grant spam; too high blocks quick re-entry.
+
+  required_enroll_frames:
+    name: Enroll frame count
+    description: >-
+      Minimum valid frames for enrollment. Key: required_enroll_frames.
+      Default 5; typical 3–8. Range 1–30, step 1.
+      Higher = stabler embedding, longer enroll.
+
+  required_match_frames:
+    name: Match frame count
+    description: >-
+      Frames sampled per door decision. Key: required_match_frames.
+      Default 3; typical 1–5. Range 1–15, step 1.
+      Higher = more stable, higher latency.
+
+  model_version:
+    name: Model version tag
+    description: >-
+      Audit label for the model build. Key: model_version. Default mock-v1.
+
+  embedder:
+    name: Face embedder
+    description: >-
+      Feature extractor backend. Key: embedder. Default mock; production onnx.
+
+  detector:
+    name: Person detector
+    description: >-
+      Presence detector. Key: detector. Default hog (OpenCV HOG). mock for stubs.
+
+  frigate_url:
+    name: Frigate URL
+    description: >-
+      Frigate HTTP API root. Key: frigate_url.
+      Default http://ccab4aaf-frigate-fa:5000 on HAOS.
+
+  go2rtc_url:
+    name: go2rtc URL
+    description: >-
+      go2rtc snapshot root. Key: go2rtc_url. Default Frigate :1984.
+
+  cloud_base_url:
+    name: Cloud base URL
+    description: >-
+      FireClassroom / cloud API root. Key: cloud_base_url. Empty disables cloud.
+
+  cloud_hmac_secret:
+    name: Cloud HMAC secret
+    description: >-
+      Shared HMAC with cloud. Key: cloud_hmac_secret. Keep secret.
+
+  backup_interval_hours:
+    name: Backup interval (hours)
+    description: >-
+      SQLite backup period. Key: backup_interval_hours.
+      Default 6; typical 6–24. Range 1–168, step 1. Higher = fewer writes, coarser RPO.
+
+  audit_max_rows:
+    name: Audit max rows
+    description: >-
+      Access/grant audit row cap. Key: audit_max_rows.
+      Default 5000. Range 100–1000000, step 100. Higher = more history, larger DB.
+
+  audit_max_age_days:
+    name: Audit retention (days)
+    description: >-
+      Age-based audit prune. Key: audit_max_age_days.
+      Default 30. Range 1–3650, step 1. Higher = longer retention.
+
+  grants_seen_max_age_hours:
+    name: Grants-seen max age (hours)
+    description: >-
+      Dedup table max age. Key: grants_seen_max_age_hours.
+      Default 48. Range 1–720, step 1.
+
+  session_ttl_sec:
+    name: Enroll session TTL (sec)
+    description: >-
+      Idle enroll session timeout. Key: session_ttl_sec.
+      Default 1800. Range 60–86400, step 60. Higher = longer sessions.
+
+  maintenance_interval_sec:
+    name: Maintenance interval (sec)
+    description: >-
+      Background prune loop. Key: maintenance_interval_sec.
+      Default 900. Range 60–86400, step 60.
+
+  log_max_mb:
+    name: Log file max (MB)
+    description: >-
+      Rotating log size. Key: log_max_mb. Default 5. Range 1–200, step 1.
+
+  log_backup_count:
+    name: Log backup count
+    description: >-
+      Rotated log files kept. Key: log_backup_count. Default 5. Range 1–50, step 1.
+
+  match_concurrency:
+    name: Match concurrency
+    description: >-
+      Parallel door-match tasks. Key: match_concurrency.
+      Default 1. Range 1–8, step 1. Higher = more throughput/CPU.
+
+  ai_base_url:
+    name: AI base URL
+    description: >-
+      OpenAI-compatible Chat API root. Key: ai_base_url. Empty disables assistant.
+
+  ai_api_key:
+    name: AI API key
+    description: >-
+      Model provider key. Key: ai_api_key.
+
+  ai_model:
+    name: AI model
+    description: >-
+      Model id. Key: ai_model. Default gpt-4o-mini.
+
+  ai_per_minute:
+    name: AI per-minute limit
+    description: >-
+      Rate limit. Key: ai_per_minute. Default 6. Range 1–120, step 1.
+
+  ai_per_day:
+    name: AI daily limit
+    description: >-
+      Daily quota. Key: ai_per_day. Default 200. Range 1–100000, step 1.
+
+network:
+  8080/tcp: SmartOffice API / workbench (Ingress preferred)

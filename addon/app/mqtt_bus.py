@@ -27,6 +27,11 @@ class MqttBus:
         h = self.host.lower()
         return h not in ("", "off", "disabled", "none", "-")
 
+    @property
+    def connected(self) -> bool:
+        """是否已与 broker 建立会话（enabled 仅表示配置了 host）。"""
+        return self.enabled and self._client is not None
+
     async def start(self, on_message: OnMessage) -> None:
         self._handler = on_message
         if not self.enabled:
@@ -52,24 +57,27 @@ class MqttBus:
                         await client.subscribe("frigate/events")
                         await client.subscribe("home/+/door/state")
                         await client.subscribe("home/+/rfid/event")
+                        # ESPHome 温湿度等（topic_prefix=home/<room>/node）
+                        await client.subscribe("home/+/node/sensor/+/state")
                         # 教室专有设备（非 ESPHome）：屏/控制器心跳
                         await client.subscribe("classroom/+/device/+/state")
                         _LOGGER.info(
-                            "mqtt subscribed frigate/events + door/state + rfid/event + classroom devices @ %s",
+                            "mqtt subscribed frigate/events + door/state + rfid/event + node sensors + classroom devices @ %s",
                             self.host,
                         )
                         async for message in client.messages:
+                            topic = str(message.topic)
+                            raw = message.payload.decode("utf-8", errors="ignore").strip()
                             try:
-                                payload = json.loads(message.payload.decode("utf-8"))
+                                payload = json.loads(raw)
                             except Exception:
-                                # door/state 可能是纯文本 open/closed
-                                raw = message.payload.decode("utf-8", errors="ignore").strip()
-                                topic = str(message.topic)
+                                # door/state 或 ESPHome sensor 常为纯文本
                                 if "/door/state" in topic:
                                     payload = {"state": raw}
+                                elif "/node/sensor/" in topic:
+                                    payload = {"raw": raw}
                                 else:
                                     continue
-                            topic = str(message.topic)
                             if self._handler:
                                 await self._handler(topic, payload if isinstance(payload, dict) else {"raw": payload})
                 except asyncio.CancelledError:

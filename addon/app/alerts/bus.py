@@ -25,7 +25,7 @@ class Alert:
 
 
 class AlertBus:
-    """统一告警：同空间同类去抖；latch_key 锁存；限频落库。"""
+    """统一告警：同空间同类去抖；latch_key 锁存；限频落库；可选 MQTT 通知 outbox。"""
 
     def __init__(
         self,
@@ -33,10 +33,12 @@ class AlertBus:
         *,
         debounce_sec: float = 180.0,
         grab_frame: OnFrameGrab | None = None,
+        mqtt_bus: Any | None = None,
     ) -> None:
         self.store = store
         self.debounce_sec = max(30.0, debounce_sec)
         self.grab_frame = grab_frame
+        self.mqtt_bus = mqtt_bus
         self._last: dict[tuple[str, str], float] = {}
         self._latched: set[str] = set()
 
@@ -69,7 +71,7 @@ class AlertBus:
                 _LOGGER.debug("alert frame grab failed", exc_info=True)
 
         try:
-            return int(
+            alert_id = int(
                 self.store.insert_alert(
                     space_id=alert.space_id,
                     kind=alert.kind,
@@ -83,3 +85,22 @@ class AlertBus:
         except Exception:
             _LOGGER.exception("alert persist failed")
             return None
+
+        if self.mqtt_bus is not None and alert_id:
+            try:
+                await self.mqtt_bus.publish(
+                    "business/notify/outbox",
+                    {
+                        "channel": "ha",
+                        "alert_id": alert_id,
+                        "kind": alert.kind,
+                        "severity": alert.severity,
+                        "title": alert.title or alert.kind,
+                        "space_id": alert.space_id,
+                        "detail": alert.detail or {},
+                        "ts": now,
+                    },
+                )
+            except Exception:
+                _LOGGER.debug("notify outbox publish failed", exc_info=True)
+        return alert_id

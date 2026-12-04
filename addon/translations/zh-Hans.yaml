@@ -1,0 +1,218 @@
+---
+configuration:
+  school_id:
+    name: 校区 / 门店编号
+    description: >-
+      本机所属机构的数字 ID，用于云端对账与多店隔离。内部变量 school_id。
+      默认值 1；单店部署保持 1 即可。典型值：中国连锁门店按总部下发的 1–9999；欧美常与 tenant_id 对齐。
+      取值范围：正整数；无步长限制。含义：仅作标识，不参与算法，改错会导致云端同步到错误租户。
+
+  door_cameras:
+    name: 门口摄像头列表
+    description: >-
+      Frigate / go2rtc 中用于门口识别的摄像头名称（可多个）。内部变量 door_cameras。
+      默认 front_desk；须与 NVR 里实际流名一致（如 cam_a71447f0）。
+      典型值：中国「里门/大门」各一机；欧美 lobby_cam / entrance_cam。
+      名称写错时抽帧会 404，门口匹配不会启动。
+
+  door_zones:
+    name: 门口检测区域
+    description: >-
+      Frigate 区域名，用于限定「人在门口」再触发比对。内部变量 door_zones。
+      默认可为空列表（整幅画面）；有区域时仅区域内事件生效。
+      典型值：front_desk_zone；欧美 door_zone / vestibule。
+      区域过小易漏检，过大易误触发。
+
+  door_node:
+    name: 门口节点 ID
+    description: >-
+      本机门口逻辑节点标识，对应空间/放行主题。内部变量 door_node。
+      默认 front_gate。典型值：中国 front_gate / inner_door；欧美 main_entrance。
+      须与 MQTT 包、ESPHome 节点命名一致。
+
+  match_threshold:
+    name: 放行相似度阈值
+    description: >-
+      人脸比对相似度达到该值才允许放行。内部变量 match_threshold。
+      默认 0.42；典型值 0.38–0.50（中国通勤高峰可略降以减误拒；欧美合规场景常略升）。
+      取值范围 0.05–0.95，建议步长 0.01。
+      含义：越大越严（更不易误放、更易拒识熟人）；越小越松（更易放行、误放风险升）。越接近 1 要求几乎完美匹配。
+
+  verify_threshold:
+    name: 核验相似度阈值
+    description: >-
+      高于放行阈值的二次核验门槛（登记确认/加固）。内部变量 verify_threshold。
+      默认 0.48；通常比 match_threshold 高约 0.05–0.10。
+      取值范围 0.05–0.95，建议步长 0.01；应 ≥ 放行阈值。
+      含义：越大核验越严；过低则核验形同虚设。
+
+  cooldown_sec:
+    name: 同一人放行冷却（秒）
+    description: >-
+      同一人员成功放行后，在冷却期内不再重复发开门。内部变量 cooldown_sec。
+      默认 30；典型值 15–60（中国高峰闸机 10–20；欧美办公室 30–60）。
+      取值范围 0–600，步长 1。
+      含义：越大越少重复开门噪声；过小会连发 grant，过大则短时折返无法再开。
+
+  required_enroll_frames:
+    name: 录入所需帧数
+    description: >-
+      人脸录入会话至少采集的有效帧数。内部变量 required_enroll_frames。
+      默认 5；典型值 3–8（中国现场录入常 5；严格 KYC 场景 8–12）。
+      取值范围 1–30，步长 1。
+      含义：越大底库越稳但录入更久；过小底库脆弱。
+
+  required_match_frames:
+    name: 匹配所需帧数
+    description: >-
+      单次门口判定抽样的帧数。内部变量 required_match_frames。
+      默认 3；典型值 1–5。
+      取值范围 1–15，步长 1。
+      含义：越大越稳但延迟更高；过小易受单帧噪声影响。
+
+  model_version:
+    name: 模型版本标签
+    description: >-
+      写入审计的模型版本字符串，便于回溯。内部变量 model_version。
+      默认 mock-v1。典型值 mock-v1 / onnx-v2 等自定标签。无数值范围。
+
+  embedder:
+    name: 人脸嵌入器
+    description: >-
+      特征提取后端。内部变量 embedder。
+      默认 mock（联调桩）；生产选 onnx。典型：开发 mock；中国/海外量产 onnx。
+      mock 不产生真实相似度，仅用于流程联调。
+
+  detector:
+    name: 行人检测器
+    description: >-
+      画面内是否有人的检测算法。内部变量 detector。
+      默认 hog（OpenCV HOG，成熟开源）；mock 为开发桩；opencv 同系；onnx/companion 预留。
+      典型：店内 CPU 用 hog；有独立视觉服务用 companion。
+
+  frigate_url:
+    name: Frigate 地址
+    description: >-
+      Frigate HTTP API 根地址。内部变量 frigate_url。
+      默认 http://ccab4aaf-frigate-fa:5000（HAOS 容器名）。
+      典型：局域网 http://192.168.x.x:5000；HAOS 内用应用主机名。
+      用于快照回退与状态查询。
+
+  go2rtc_url:
+    name: go2rtc 地址
+    description: >-
+      go2rtc 快照/预览根地址。内部变量 go2rtc_url。
+      默认 Frigate 内置 1984 端口。抽帧失败时会回退到 Frigate latest.jpg。
+
+  cloud_base_url:
+    name: 云端基址
+    description: >-
+      FireClassroom / 云端 API 根 URL（HTTPS）。内部变量 cloud_base_url。
+      默认空=关闭云端适配；典型 https://fireclassroom.nacxa.top。
+      须与云端 HMAC 密钥成对配置。
+
+  cloud_hmac_secret:
+    name: 云端 HMAC 密钥
+    description: >-
+      与云端 smartcenter / hmac 共享密钥。内部变量 cloud_hmac_secret。
+      默认空；须与云端配置一致，泄露等同越权。
+
+  backup_interval_hours:
+    name: 自动备份间隔（小时）
+    description: >-
+      SQLite 备份周期。内部变量 backup_interval_hours。
+      默认 6；典型 6–24。
+      取值范围 1–168，步长 1。
+      含义：越大磁盘写入越少、恢复点越疏。
+
+  audit_max_rows:
+    name: 审计表最大行数
+    description: >-
+      访问/开门审计表保留上限，超出裁剪。内部变量 audit_max_rows。
+      默认 5000；典型 2000–20000。
+      取值范围 100–1000000，步长 100。
+      含义：越大历史越全、库越大。
+
+  audit_max_age_days:
+    name: 审计保留天数
+    description: >-
+      按时间裁剪审计。内部变量 audit_max_age_days。
+      默认 30；中国常见 30–90；欧美合规或 90–365。
+      取值范围 1–3650，步长 1。
+      含义：越大保留越久。
+
+  grants_seen_max_age_hours:
+    name: 已见放行去重窗口（小时）
+    description: >-
+      grants_seen 去重表条目最大年龄。内部变量 grants_seen_max_age_hours。
+      默认 48。取值范围 1–720，步长 1。
+      含义：越大去重记忆越长。
+
+  session_ttl_sec:
+    name: 录入会话超时（秒）
+    description: >-
+      人脸录入会话空闲超时。内部变量 session_ttl_sec。
+      默认 1800（30 分钟）。取值范围 60–86400，步长 60。
+      含义：越大会话存活越久，占资源更多。
+
+  maintenance_interval_sec:
+    name: 维护循环间隔（秒）
+    description: >-
+      后台裁剪/清理周期。内部变量 maintenance_interval_sec。
+      默认 900。取值范围 60–86400，步长 60。
+      含义：越大维护越不频繁。
+
+  log_max_mb:
+    name: 单日志文件上限（MB）
+    description: >-
+      滚动日志单文件大小。内部变量 log_max_mb。
+      默认 5。取值范围 1–200，步长 1。
+      含义：越大单文件越大。
+
+  log_backup_count:
+    name: 日志备份份数
+    description: >-
+      滚动保留的旧日志个数。内部变量 log_backup_count。
+      默认 5。取值范围 1–50，步长 1。
+      含义：越大占盘越多、回溯越长。
+
+  match_concurrency:
+    name: 门口匹配并发数
+    description: >-
+      同时进行的匹配任务上限。内部变量 match_concurrency。
+      默认 1（稳妥）；多机位可 2–4。
+      取值范围 1–8，步长 1。
+      含义：越大吞吐越高、CPU 压力越大。
+
+  ai_base_url:
+    name: AI 接口基址
+    description: >-
+      OpenAI 兼容 Chat API 根地址。内部变量 ai_base_url。
+      默认空=关闭助理。典型 https://api.openai.com/v1 或国内中转。
+
+  ai_api_key:
+    name: AI API 密钥
+    description: >-
+      调用大模型的密钥。内部变量 ai_api_key。默认空。请勿泄露。
+
+  ai_model:
+    name: AI 模型名
+    description: >-
+      模型标识。内部变量 ai_model。默认 gpt-4o-mini；可按供应商填写。
+
+  ai_per_minute:
+    name: AI 每分钟调用上限
+    description: >-
+      助理请求速率限制。内部变量 ai_per_minute。
+      默认 6。取值范围 1–120，步长 1。
+      含义：越大越费配额。
+
+  ai_per_day:
+    name: AI 每日调用上限
+    description: >-
+      日配额。内部变量 ai_per_day。
+      默认 200。取值范围 1–100000，步长 1。
+      含义：越大日耗越高。
+
+network:
+  8080/tcp: SmartOffice API / 工作台（一般用 Ingress，可不映射到主机）

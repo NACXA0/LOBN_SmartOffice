@@ -308,7 +308,7 @@ export function SpaceDetailPage() {
           <span>{space?.armed ? "撤防" : "布防"}</span>
         </button>
         {!!space?.alerts?.length && (
-          <Link to="/audit?tab=alerts" className="action-tile warn">
+          <Link to="/alerts" className="action-tile warn">
             <Bell size={22} />
             <span>{space.alerts.length} 告警</span>
           </Link>

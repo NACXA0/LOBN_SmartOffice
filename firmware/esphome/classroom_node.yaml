@@ -3,9 +3,10 @@
 # 默认读头：RS485；警号：板载 GPIO。见 packages/、README.md。
 
 substitutions:
-  room_id: classroom_1
-  device_name: lobn-classroom-1
-  friendly_name: "教室1总控"
+  # 与 SmartOffice 空间 id / door_node 对齐（大门 front_gate）
+  room_id: front_gate
+  device_name: lobn-front-gate
+  friendly_name: "大门总控 ESP"
   # 引脚按实板修改（下列为 ESP32-S3 占位）
   pin_door_relay: GPIO4
   pin_door_contact: GPIO5

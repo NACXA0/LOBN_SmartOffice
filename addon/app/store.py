@@ -354,6 +354,25 @@ class GalleryStore:
             """
         )
         self._conn.execute("CREATE INDEX IF NOT EXISTS idx_scene_devices_scene ON scene_devices(scene_id)")
+        device_cols = {str(r[1]) for r in self._conn.execute("PRAGMA table_info(scene_devices)").fetchall()}
+        if "host_id" not in device_cols:
+            self._conn.execute("ALTER TABLE scene_devices ADD COLUMN host_id TEXT NOT NULL DEFAULT ''")
+        if "config_json" not in device_cols:
+            self._conn.execute("ALTER TABLE scene_devices ADD COLUMN config_json TEXT NOT NULL DEFAULT '{}'")
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS device_history (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              device_id TEXT NOT NULL,
+              value_json TEXT NOT NULL DEFAULT '',
+              quality TEXT NOT NULL DEFAULT 'good',
+              created_at REAL NOT NULL
+            )
+            """
+        )
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_device_history_dev ON device_history(device_id, created_at)"
+        )
 
         asset_cols = {str(r[1]) for r in self._conn.execute("PRAGMA table_info(assets)").fetchall()}
         if "category" not in asset_cols:
@@ -1868,10 +1887,19 @@ class GalleryStore:
         self._invalidate_cache()
 
     def ensure_default_spaces(self, door_node: str, cameras: list[str]) -> None:
-        """从 options 种子门口空间；已有则不动。"""
-        if self.get_space(door_node):
-            return
+        """从 options 种子门口空间；已有则同步 camera（options 改机位时生效）。"""
         cam = cameras[0] if cameras else ""
+        existing = self.get_space(door_node)
+        if existing:
+            if cam and existing.get("camera") != cam:
+                self.upsert_space(
+                    door_node,
+                    name=existing.get("name") or door_node,
+                    kind=existing.get("kind") or "door",
+                    camera=cam,
+                    door_node=door_node,
+                )
+            return
         self.upsert_space(door_node, name=door_node, kind="door", camera=cam, door_node=door_node)
 
     # --- alerts ---
@@ -2724,27 +2752,55 @@ class GalleryStore:
         self._conn.commit()
         self._invalidate_cache()
 
-    def expire_visitors(self, now: float | None = None) -> int:
+    def expire_visitors(self, now: float | None = None) -> list[dict[str, Any]]:
+        """停用过期访客；返回被停用的人员摘要（供告警）。"""
         now = now if now is not None else time.time()
         rows = self._conn.execute(
             """
-            SELECT user_id FROM persons
+            SELECT user_id, display_name, valid_until FROM persons
             WHERE valid_until IS NOT NULL AND valid_until < ? AND enabled=1
             """,
             (now,),
         ).fetchall()
-        n = 0
+        expired: list[dict[str, Any]] = []
         for r in rows:
             self._conn.execute(
                 "UPDATE persons SET enabled=0, face_status='rejected', updated_at=? WHERE user_id=?",
                 (now, r["user_id"]),
             )
-            n += 1
-        if n:
+            expired.append(
+                {
+                    "user_id": r["user_id"],
+                    "display_name": r["display_name"] or r["user_id"],
+                    "valid_until": float(r["valid_until"]) if r["valid_until"] is not None else None,
+                }
+            )
+        if expired:
             self._conn.commit()
             self.reload_memory(self._model_version or None)
             self._invalidate_cache()
-        return n
+        return expired
+
+    def visitors_nearing_expiry(self, *, within_hours: float = 24.0, now: float | None = None) -> list[dict[str, Any]]:
+        now = now if now is not None else time.time()
+        until = now + max(1.0, within_hours) * 3600.0
+        rows = self._conn.execute(
+            """
+            SELECT user_id, display_name, valid_until FROM persons
+            WHERE person_kind='visitor' AND enabled=1 AND valid_until IS NOT NULL
+              AND valid_until > ? AND valid_until <= ?
+            ORDER BY valid_until ASC LIMIT 50
+            """,
+            (now, until),
+        ).fetchall()
+        return [
+            {
+                "user_id": r["user_id"],
+                "display_name": r["display_name"] or r["user_id"],
+                "valid_until": float(r["valid_until"]),
+            }
+            for r in rows
+        ]
 
     def person_allowed_in_space(self, user_id: str, space_id: str) -> bool:
         p = self.get_person(user_id)
@@ -2803,24 +2859,51 @@ class GalleryStore:
         self.set_kv("ai_settings", json.dumps(cur, ensure_ascii=False))
         return cur
 
-    # --- scene devices (非 ESPHome：教室屏/专有控制器) ---
+    # --- scene devices（两级拓扑：ESP/摄像头 → I/O 或分析通道）---
     def _device_row(self, r: sqlite3.Row) -> dict[str, Any]:
         import json
+        from .topology import merge_config, normalize_kind, quality_for_value
+
         status = {}
         try:
             status = json.loads(r["status_json"] or "{}")
         except Exception:
             status = {}
+        config = {}
+        try:
+            keys = r.keys()
+            raw_cfg = r["config_json"] if "config_json" in keys else "{}"
+            config = json.loads(raw_cfg or "{}")
+        except Exception:
+            config = {}
+        kind = normalize_kind(str(r["kind"] or "panel"))
+        config = merge_config(config if isinstance(config, dict) else {}, kind=kind)
+        host_id = ""
+        try:
+            if "host_id" in r.keys():
+                host_id = str(r["host_id"] or "")
+        except Exception:
+            host_id = ""
+        last_seen = float(r["last_seen_at"]) if r["last_seen_at"] is not None else None
+        report_sec = int((config.get("point") or {}).get("report_sec") or 30)
+        # 过程值质量：优先 status.quality，否则按读数推断
+        quality = str(status.get("quality") or "")
+        if quality not in ("good", "stale", "bad"):
+            probe = status.get("temperature", status.get("classroom_temperature", status.get("value", status.get("door"))))
+            quality = quality_for_value(probe, last_seen_at=last_seen, report_sec=report_sec)
         return {
             "id": r["id"],
             "scene_id": r["scene_id"],
             "space_id": r["space_id"],
             "name": r["name"],
-            "kind": r["kind"],
+            "kind": kind,
             "protocol": r["protocol"],
+            "host_id": host_id,
+            "config": config,
             "status": status if isinstance(status, dict) else {},
+            "quality": quality,
             "online": bool(r["online"]),
-            "last_seen_at": float(r["last_seen_at"]) if r["last_seen_at"] is not None else None,
+            "last_seen_at": last_seen,
             "updated_at": float(r["updated_at"]),
         }
 
@@ -2833,21 +2916,41 @@ class GalleryStore:
         name: str = "",
         kind: str = "panel",
         protocol: str = "mqtt",
+        host_id: str | None = None,
+        config: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        import json
+        from .topology import merge_config, normalize_kind
+
         now = time.time()
+        kind_n = normalize_kind(kind)
+        cfg = merge_config(config, kind=kind_n) if config is not None else None
+        existing = self.get_scene_device(device_id)
+        host = "" if host_id is None else str(host_id).strip()
+        if host_id is None and existing:
+            host = str(existing.get("host_id") or "")
+        if cfg is None and existing:
+            cfg = existing.get("config") if isinstance(existing.get("config"), dict) else merge_config({}, kind=kind_n)
+        if cfg is None:
+            cfg = merge_config({}, kind=kind_n)
+        cfg_json = json.dumps(cfg, ensure_ascii=False)
         self._conn.execute(
             """
-            INSERT INTO scene_devices(id, scene_id, space_id, name, kind, protocol, status_json, online, last_seen_at, updated_at)
-            VALUES(?,?,?,?,?,?, '{}', 0, NULL, ?)
+            INSERT INTO scene_devices(
+              id, scene_id, space_id, name, kind, protocol, status_json, online, last_seen_at, updated_at, host_id, config_json
+            )
+            VALUES(?,?,?,?,?,?, '{}', 0, NULL, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
               scene_id=CASE WHEN excluded.scene_id!='' THEN excluded.scene_id ELSE scene_devices.scene_id END,
               space_id=CASE WHEN excluded.space_id!='' THEN excluded.space_id ELSE scene_devices.space_id END,
               name=CASE WHEN excluded.name!='' THEN excluded.name ELSE scene_devices.name END,
               kind=CASE WHEN excluded.kind!='' THEN excluded.kind ELSE scene_devices.kind END,
               protocol=CASE WHEN excluded.protocol!='' THEN excluded.protocol ELSE scene_devices.protocol END,
+              host_id=excluded.host_id,
+              config_json=excluded.config_json,
               updated_at=excluded.updated_at
             """,
-            (device_id, scene_id, space_id, name or device_id, kind, protocol, now),
+            (device_id, scene_id, space_id, name or device_id, kind_n, protocol, now, host, cfg_json),
         )
         self._conn.commit()
         return self.get_scene_device(device_id) or {}
@@ -2874,15 +2977,49 @@ class GalleryStore:
         where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
         args.append(max(1, min(int(limit), 500)))
         rows = self._conn.execute(
-            f"SELECT * FROM scene_devices {where} ORDER BY updated_at DESC LIMIT ?",
+            f"SELECT * FROM scene_devices {where} ORDER BY kind, name LIMIT ?",
             tuple(args),
         ).fetchall()
         return [self._device_row(r) for r in rows]
 
     def delete_scene_device(self, device_id: str) -> bool:
+        # 子设备随主机删除
+        kids = self._conn.execute(
+            "SELECT id FROM scene_devices WHERE host_id=?", (device_id,)
+        ).fetchall()
+        for k in kids:
+            self._conn.execute("DELETE FROM device_history WHERE device_id=?", (k["id"],))
+            self._conn.execute("DELETE FROM scene_devices WHERE id=?", (k["id"],))
+        self._conn.execute("DELETE FROM device_history WHERE device_id=?", (device_id,))
         cur = self._conn.execute("DELETE FROM scene_devices WHERE id=?", (device_id,))
         self._conn.commit()
         return (cur.rowcount or 0) > 0
+
+    def attach_scene_device(self, device_id: str, host_id: str) -> dict[str, Any]:
+        now = time.time()
+        self._conn.execute(
+            "UPDATE scene_devices SET host_id=?, updated_at=? WHERE id=?",
+            (str(host_id or "").strip(), now, device_id),
+        )
+        self._conn.commit()
+        return self.get_scene_device(device_id) or {}
+
+    def set_scene_device_config(self, device_id: str, config: dict[str, Any]) -> dict[str, Any]:
+        import json
+        from .topology import merge_config, normalize_kind
+
+        existing = self.get_scene_device(device_id)
+        if not existing:
+            return {}
+        kind = normalize_kind(str(existing.get("kind") or ""))
+        cfg = merge_config(config, kind=kind)
+        now = time.time()
+        self._conn.execute(
+            "UPDATE scene_devices SET config_json=?, updated_at=? WHERE id=?",
+            (json.dumps(cfg, ensure_ascii=False), now, device_id),
+        )
+        self._conn.commit()
+        return self.get_scene_device(device_id) or {}
 
     def touch_scene_device(
         self,
@@ -2894,9 +3031,20 @@ class GalleryStore:
         space_id: str = "",
         name: str = "",
         kind: str = "",
+        host_id: str | None = None,
+        record_history: bool = True,
     ) -> dict[str, Any]:
         """心跳/状态上报：按主键更新，不做全表扫描。"""
         import json
+        from .topology import (
+            POINT_RUNTIME,
+            merge_config,
+            normalize_kind,
+            parse_numeric,
+            quality_for_value,
+            should_record_history,
+        )
+
         now = time.time()
         existing = self.get_scene_device(device_id)
         if not existing:
@@ -2906,20 +3054,99 @@ class GalleryStore:
                 space_id=space_id,
                 name=name or device_id,
                 kind=kind or "panel",
+                host_id=host_id if host_id is not None else "",
             )
+            existing = self.get_scene_device(device_id)
+        kind_n = normalize_kind(str(kind or (existing or {}).get("kind") or "panel"))
+        cfg = merge_config((existing or {}).get("config") if existing else {}, kind=kind_n)
+        point = cfg.get("point") or {}
+        report_sec = int(point.get("report_sec") or 30)
+        deadband = float(point.get("deadband") or 0)
+        prev_status = dict((existing or {}).get("status") or {})
+        limit_event: str | None = None
         if status is not None:
-            status_json = json.dumps(status, ensure_ascii=False)
+            merged = dict(prev_status)
+            merged.update(status)
+            # 开关量防抖（内存）
+            if kind_n in ("contact", "pir", "button", "relay", "door"):
+                raw_bin = merged.get("value", merged.get("door", merged.get("state")))
+                stable = POINT_RUNTIME.debounce_binary(
+                    device_id,
+                    raw_bin,
+                    on_delay_sec=float(point.get("on_delay_sec") or 0),
+                    off_delay_sec=float(point.get("off_delay_sec") or 0),
+                )
+                if "value" in merged:
+                    merged["value"] = stable
+                if "door" in merged:
+                    merged["door"] = stable
+                if "state" in merged:
+                    merged["state"] = stable
+            probe = merged.get(
+                "temperature",
+                merged.get("classroom_temperature", merged.get("value", merged.get("door", merged.get("state")))),
+            )
+            q = quality_for_value(probe, last_seen_at=now if online else None, report_sec=report_sec, now=now)
+            if not online:
+                q = "stale"
+            merged["quality"] = q
+            # 显示用整数温湿度
+            for key in ("temperature", "classroom_temperature", "humidity", "classroom_humidity"):
+                num = parse_numeric(merged.get(key))
+                if num is not None and int(point.get("display_decimals") or 0) == 0:
+                    merged[key] = int(round(num))
+            # 模拟量高低限（只告警，不开门）
+            if kind_n in ("climate", "sensor"):
+                high = point.get("high")
+                low = point.get("low")
+                temp = parse_numeric(merged.get("temperature", merged.get("classroom_temperature")))
+                limit_event = POINT_RUNTIME.evaluate_analog_limits(
+                    device_id,
+                    temp,
+                    quality=q,
+                    high=float(high) if high is not None and str(high) != "" else None,
+                    low=float(low) if low is not None and str(low) != "" else None,
+                    hysteresis=float(point.get("hysteresis") or 1),
+                )
+                if limit_event:
+                    merged["limit"] = limit_event
+                else:
+                    merged.pop("limit", None)
+            status_json = json.dumps(merged, ensure_ascii=False)
+            if record_history and should_record_history(
+                quality=q,
+                value=probe,
+                prev_value=prev_status.get(
+                    "temperature",
+                    prev_status.get("classroom_temperature", prev_status.get("value", prev_status.get("door"))),
+                ),
+                deadband=deadband,
+                report_sec=report_sec,
+                last_hist_at=float(prev_status.get("_hist_at") or 0) or None,
+                now=now,
+            ):
+                try:
+                    self.append_device_history(device_id, value=probe, quality=q, created_at=now)
+                    merged["_hist_at"] = now
+                    status_json = json.dumps(merged, ensure_ascii=False)
+                except Exception:
+                    pass
         else:
-            prev = (existing or {}).get("status") or {}
-            status_json = json.dumps(prev if isinstance(prev, dict) else {}, ensure_ascii=False)
+            status_json = json.dumps(prev_status if isinstance(prev_status, dict) else {}, ensure_ascii=False)
+        host_sql = ""
+        host_args: tuple[Any, ...] = ()
+        if host_id is not None:
+            host_sql = ", host_id=?"
+            host_args = (str(host_id).strip(),)
         self._conn.execute(
-            """
+            f"""
             UPDATE scene_devices SET
               status_json=?, online=?, last_seen_at=?, updated_at=?,
               scene_id=CASE WHEN ?!='' THEN ? ELSE scene_id END,
               space_id=CASE WHEN ?!='' THEN ? ELSE space_id END,
               name=CASE WHEN ?!='' THEN ? ELSE name END,
               kind=CASE WHEN ?!='' THEN ? ELSE kind END
+              {host_sql}
             WHERE id=?
             """,
             (
@@ -2930,12 +3157,78 @@ class GalleryStore:
                 scene_id, scene_id,
                 space_id, space_id,
                 name, name,
-                kind, kind,
+                kind_n if kind else "", kind_n if kind else "",
+                *host_args,
                 device_id,
             ),
         )
         self._conn.commit()
         return self.get_scene_device(device_id) or {}
+
+    def append_device_history(
+        self,
+        device_id: str,
+        *,
+        value: Any,
+        quality: str = "good",
+        created_at: float | None = None,
+    ) -> None:
+        import json
+        from .topology import HISTORY_MAX_AGE_SEC, HISTORY_MAX_ROWS
+
+        now = created_at if created_at is not None else time.time()
+        self._conn.execute(
+            "INSERT INTO device_history(device_id, value_json, quality, created_at) VALUES(?,?,?,?)",
+            (device_id, json.dumps(value, ensure_ascii=False), quality, now),
+        )
+        # 滚动：条数 + 时长
+        cutoff = now - HISTORY_MAX_AGE_SEC
+        self._conn.execute(
+            "DELETE FROM device_history WHERE device_id=? AND created_at < ?",
+            (device_id, cutoff),
+        )
+        rows = self._conn.execute(
+            "SELECT id FROM device_history WHERE device_id=? ORDER BY created_at DESC",
+            (device_id,),
+        ).fetchall()
+        if len(rows) > HISTORY_MAX_ROWS:
+            drop_ids = [r["id"] for r in rows[HISTORY_MAX_ROWS:]]
+            self._conn.executemany("DELETE FROM device_history WHERE id=?", [(i,) for i in drop_ids])
+        self._conn.commit()
+
+    def prune_device_history(self) -> int:
+        from .topology import HISTORY_MAX_AGE_SEC
+
+        cutoff = time.time() - HISTORY_MAX_AGE_SEC
+        cur = self._conn.execute("DELETE FROM device_history WHERE created_at < ?", (cutoff,))
+        self._conn.commit()
+        return int(cur.rowcount or 0)
+
+    def list_device_history(self, device_id: str, *, limit: int = 50) -> list[dict[str, Any]]:
+        import json
+
+        rows = self._conn.execute(
+            """
+            SELECT id, value_json, quality, created_at FROM device_history
+            WHERE device_id=? ORDER BY created_at DESC LIMIT ?
+            """,
+            (device_id, max(1, min(200, int(limit)))),
+        ).fetchall()
+        out = []
+        for r in rows:
+            try:
+                val = json.loads(r["value_json"])
+            except Exception:
+                val = r["value_json"]
+            out.append(
+                {
+                    "id": int(r["id"]),
+                    "value": val,
+                    "quality": r["quality"],
+                    "created_at": float(r["created_at"]),
+                }
+            )
+        return out
 
     def mark_devices_stale(self, *, stale_after_sec: float = 120.0) -> int:
         """离线判定：只 UPDATE 过期行，避免逐条遍历。"""
