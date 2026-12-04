@@ -1,10 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { type ColumnDef } from "@tanstack/react-table";
 import { Flame, Plus } from "lucide-react";
 import { api, type SceneDevice, type SceneSummary, type Space } from "@/api/client";
 import { DeviceTopology } from "@/components/topology/DeviceTopology";
-import { DataTable } from "@/components/ui/DataTable";
 import { Drawer, DrawerSection } from "@/components/ui/Drawer";
 import { PagePulse } from "@/components/ui/PagePulse";
 import { useToast } from "@/components/ui/Toast";

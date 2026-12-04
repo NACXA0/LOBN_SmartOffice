@@ -784,7 +784,7 @@ export function DeviceTopology({ sceneId, sceneName, devices, spaceIds, onReload
                 <dt>读数</dt>
                 <dd>{processValueText(selected)}</dd>
                 <dt>质量</dt>
-                <dd>{selected.quality || selected.status?.quality || "—"}</dd>
+                <dd>{String(selected.quality || selected.status?.quality || "—")}</dd>
                 <dt>更新</dt>
                 <dd>{relativeTime(selected.last_seen_at)}</dd>
               </dl>
@@ -949,8 +949,9 @@ function PointFields({
   device: DraftDevice;
   onChange: (point: Record<string, unknown>) => void;
 }) {
+  const analog = device.kind === "climate" || device.kind === "sensor";
   const point = {
-    report_sec: 30,
+    report_sec: analog ? 30 : 1,
     deadband: 1,
     high: null as number | null,
     low: null as number | null,
@@ -960,7 +961,6 @@ function PointFields({
     ...((device.config as { point?: Record<string, unknown> })?.point || {}),
   };
   const set = (k: string, v: unknown) => onChange({ ...point, [k]: v });
-  const analog = device.kind === "climate" || device.kind === "sensor";
   return (
     <div className="topo-point">
       <label className="field">采集周期（秒）</label>
