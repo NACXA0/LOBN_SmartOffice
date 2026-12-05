@@ -40,6 +40,8 @@ class Settings(BaseModel):
     mqtt_password: str = ""
     # 开发态：跳过 HA Ingress 鉴权
     allow_dev_auth: bool = False
+    # 局域网直连 :8080（无 Ingress 头）时放行店内工作台；Ingress 仍优先用 HA 用户头
+    allow_lan_auth: bool = True
     embedder: str = "mock"  # mock | onnx
     # 在线 AI（可选；不进开门热路径）
     ai_base_url: str = ""
@@ -108,6 +110,11 @@ def _from_options(raw: dict[str, Any], *, local_dev: bool = False) -> Settings:
         mqtt_user=str(os.environ.get("MQTT_USER", raw.get("mqtt_user", ""))),
         mqtt_password=str(os.environ.get("MQTT_PASSWORD", raw.get("mqtt_password", ""))),
         allow_dev_auth=os.environ.get("SMARTCENTER_DEV_AUTH", "").lower() in ("1", "true", "yes"),
+        allow_lan_auth=(
+            os.environ.get("SMARTCENTER_LAN_AUTH", "").lower() in ("1", "true", "yes")
+            if os.environ.get("SMARTCENTER_LAN_AUTH")
+            else bool(raw.get("allow_lan_auth", True))
+        ),
         embedder=str(os.environ.get("SMARTCENTER_EMBEDDER", raw.get("embedder", "mock"))),
         ai_base_url=str(raw.get("ai_base_url", "") or ""),
         ai_api_key=str(raw.get("ai_api_key", "") or ""),

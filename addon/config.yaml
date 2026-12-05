@@ -1,5 +1,5 @@
 name: SmartOffice
-version: "0.4.5"
+version: "0.4.12"
 slug: smartoffice
 description: 办公室总管 — 人员/空间/资产/放行/告警/问询（发 business/access/grant）
 url: https://github.com/NACXA0/LOBN_SmartOffice
@@ -62,6 +62,8 @@ options:
   ai_per_day: 200
   # hog=OpenCV HOG 行人检测（成熟开源算法）；mock=开发桩；onnx/companion=后续
   detector: hog
+  # 允许局域网直连 :8080（无 HA 侧边栏 Ingress 头时仍可打开工作台）
+  allow_lan_auth: true
 schema:
   school_id: int(1,99999)
   door_cameras:
@@ -95,3 +97,4 @@ schema:
   ai_per_minute: int(1,120)
   ai_per_day: int(1,100000)
   detector: list(mock|hog|opencv|onnx|companion)
+  allow_lan_auth: bool

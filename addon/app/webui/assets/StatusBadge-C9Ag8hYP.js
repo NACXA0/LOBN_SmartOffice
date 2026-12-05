@@ -1,0 +1,1 @@
+import{j as t}from"./xyflow-_LGkRdjf.js";import{S as e,s as r}from"./status-Uopvflg-.js";function p({status:n}){const s=n||"none",o=r(s),a=s==="accepted";return t.jsxs("span",{className:`badge ${o}${a?" soft":""}`,children:[t.jsx("i",{}),t.jsx("span",{children:e[s]||s})]})}export{p as S};

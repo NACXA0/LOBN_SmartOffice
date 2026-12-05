@@ -45,6 +45,10 @@ async def require_staff(
     if settings.allow_dev_auth:
         return Actor(kind="dev", id="dev", is_admin=True)
 
+    # 店内直连插件端口（无 Ingress 注入头）：可选放行，避免画布空/反复 401
+    if getattr(settings, "allow_lan_auth", False):
+        return Actor(kind="lan", id="lan", is_admin=True)
+
     # Supervisor token 探活（可选）
     token = os.environ.get("SUPERVISOR_TOKEN")
     if token and x_hass_user_id is None and x_remote_user_id is None:

@@ -34,8 +34,9 @@
   --text-md: 0.9rem;
   --text-lg: 1.05rem;
   --text-xl: 1.35rem;
-  --font: "IBM Plex Sans", system-ui, sans-serif;
-  --mono: "IBM Plex Mono", ui-monospace, monospace;
+  /* 不依赖外网字体（店内网络拉 Google Fonts 会卡死首屏） */
+  --font: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  --mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", "Consolas", monospace;
   --table-empty-min: 240px;
   color-scheme: dark;
 }
@@ -1007,13 +1008,13 @@ button.pulse-stat {
 }
 button.pulse-stat:hover { border-color: var(--accent); background: var(--bg-hover); }
 
-/* 设备拓扑编辑器（两级机架 ESP → 传感器） */
+/* 设备拓扑编辑器（拓扑图 / 列表） */
 .page-topo { display: flex; flex-direction: column; min-height: 0; }
 .topo-editor {
   display: flex; flex-direction: column; gap: var(--space-2);
   border: 1px solid var(--line); border-radius: var(--radius-md);
   background: var(--bg-elevated); padding: var(--space-2);
-  min-height: 480px; flex: 1;
+  min-height: 520px; flex: 1;
 }
 .topo-toolbar {
   display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2);
@@ -1024,15 +1025,15 @@ button.pulse-stat:hover { border-color: var(--accent); background: var(--bg-hove
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
 }
 .topo-body {
-  display: grid; grid-template-columns: 240px minmax(0, 1fr);
-  gap: var(--space-3); min-height: 420px;
+  display: grid; grid-template-columns: 220px minmax(0, 1fr);
+  gap: var(--space-3); min-height: 460px;
 }
 @media (max-width: 900px) {
   .topo-body { grid-template-columns: 1fr; }
 }
 .topo-palette {
   border: 1px solid var(--line); border-radius: 12px; background: var(--bg);
-  padding: var(--space-3); overflow: auto; max-height: 70vh;
+  padding: var(--space-3); overflow: auto; max-height: 72vh;
 }
 .topo-palette h3 { margin: 0 0 10px; font-size: var(--text-sm); }
 .topo-pal-group { margin-bottom: 12px; }
@@ -1044,37 +1045,214 @@ button.pulse-stat:hover { border-color: var(--accent); background: var(--bg-hove
   display: block; width: 100%; text-align: left; margin-bottom: 4px;
   padding: 6px 8px; border-radius: 8px; border: 1px dashed var(--line);
   background: transparent; color: inherit; font: inherit; cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease, transform 140ms ease;
 }
-.topo-pal-type:hover { border-color: var(--accent); background: var(--bg-hover); }
+.topo-pal-type:hover { border-color: var(--accent); background: var(--bg-hover); transform: translateX(2px); }
+.topo-pal-foot { font-size: var(--text-xs); margin: 0 0 10px; line-height: 1.4; }
 .topo-pal-unhosted {
-  margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line);
+  margin-top: 8px; padding-top: 10px; border-top: 1px solid var(--line);
   min-height: 80px; border-radius: 8px;
 }
 .topo-pal-unhosted.over { outline: 2px solid var(--accent); }
 .topo-work {
   display: flex; flex-direction: column; gap: var(--space-3);
-  overflow: auto; max-height: 70vh; padding-right: 4px;
+  overflow: hidden; max-height: 72vh; min-height: 460px;
 }
-.topo-rack {
-  border: 1px solid var(--line); border-radius: 12px; background: var(--bg);
-  padding: var(--space-3); transition: border-color 120ms ease, opacity 120ms ease;
+
+/* React Flow 拓扑画布 */
+.topo-canvas {
+  position: relative; flex: 1; min-height: 440px;
+  border: 1px solid var(--line); border-radius: 12px; overflow: hidden;
+  background:
+    radial-gradient(circle at 20% 15%, color-mix(in srgb, var(--accent) 10%, transparent), transparent 42%),
+    radial-gradient(circle at 80% 70%, color-mix(in srgb, var(--ok, #2f9e44) 8%, transparent), transparent 40%),
+    var(--bg);
 }
-.topo-rack.over { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
-.topo-rack.reject.over, .topo-rack.reject:hover { border-color: var(--danger, #c44); }
-.topo-rack.dim, .topo-mod.dim { opacity: 0.35; }
-.topo-rack.hit, .topo-mod.hit, .topo-tree tr.hit {
-  outline: 2px solid var(--accent); outline-offset: -1px;
+.topo-canvas-rf .react-flow {
+  width: 100%; height: 100%; background: transparent;
+  --xy-node-border-default: transparent;
+  --xy-node-background-color-default: transparent;
+  --xy-edge-stroke-default: color-mix(in srgb, var(--accent) 45%, var(--line));
+  --xy-edge-stroke-width-default: 1.6;
+  --xy-background-pattern-color-default: color-mix(in srgb, var(--line) 70%, transparent);
+  --xy-controls-button-background-color-default: var(--bg-elevated);
+  --xy-controls-button-color-default: var(--text);
+  --xy-controls-button-border-color-default: var(--line);
+  --xy-minimap-background-color-default: color-mix(in srgb, var(--bg-elevated) 88%, transparent);
+  --xy-minimap-mask-background-color-default: color-mix(in srgb, var(--bg) 55%, transparent);
+  --xy-minimap-node-background-color-default: color-mix(in srgb, var(--accent) 35%, var(--bg-elevated));
 }
-.topo-rack.sel, .topo-mod.sel { border-color: var(--accent); }
-.topo-rack-head {
-  display: flex; align-items: center; gap: 8px; cursor: pointer;
-  margin-bottom: 4px;
+.topo-canvas-rf .react-flow__node {
+  padding: 0; border: 0; background: transparent; box-shadow: none;
 }
-.topo-rack-head strong { flex: 1; font-size: var(--text-md); }
-.topo-rack-meta { font-size: var(--text-xs); margin-bottom: 8px; }
-.topo-slots { display: flex; flex-direction: column; gap: 6px; min-height: 36px; }
-.topo-empty-slot { margin: 0; color: var(--muted); font-size: var(--text-sm); padding: 8px 0; }
-.topo-rack-foot { font-size: var(--text-xs); margin-top: 10px; }
+.topo-canvas-rf .react-flow__attribution { display: none; }
+.topo-canvas-rf .react-flow__edge-path {
+  stroke: color-mix(in srgb, var(--accent) 55%, var(--line));
+  stroke-width: 2;
+  fill: none;
+}
+.topo-canvas-rf .react-flow__edge.topo-uplink .react-flow__edge-path {
+  stroke-width: 2.2;
+}
+.topo-canvas-rf .react-flow__edge.topo-uplink-w5500 .react-flow__edge-path,
+.topo-canvas-rf .react-flow__edge.topo-uplink-eth .react-flow__edge-path {
+  stroke: color-mix(in srgb, var(--ok, #2f9e44) 65%, var(--accent));
+  stroke-dasharray: none;
+}
+.topo-canvas-rf .react-flow__edge.topo-uplink-wifi .react-flow__edge-path {
+  stroke: color-mix(in srgb, var(--accent) 70%, var(--line));
+  stroke-dasharray: 6 5;
+}
+.topo-canvas-rf .react-flow__edge.topo-uplink-ip .react-flow__edge-path {
+  stroke: color-mix(in srgb, var(--accent) 45%, var(--muted));
+  stroke-width: 1.8;
+}
+.topo-canvas-rf .react-flow__edge-text,
+.topo-canvas-rf .react-flow__edge-textbg {
+  font-size: 10px;
+}
+.topo-canvas-rf .react-flow__edge-text {
+  fill: var(--muted);
+}
+.topo-handle {
+  width: 11px !important;
+  height: 11px !important;
+  opacity: 1 !important;
+  pointer-events: none;
+  border: 2px solid var(--bg-elevated) !important;
+  background: var(--accent) !important;
+  border-radius: 50% !important;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+.topo-handle-uplink {
+  background: color-mix(in srgb, var(--ok, #2f9e44) 70%, var(--accent)) !important;
+}
+.topo-handle-peer {
+  opacity: 0.45 !important;
+  background: var(--muted) !important;
+}
+.topo-canvas-toolrow {
+  display: flex !important; align-items: center; gap: 8px; margin: 0 !important;
+}
+.topo-canvas-hint {
+  font-size: var(--text-xs);
+  background: color-mix(in srgb, var(--bg-elevated) 88%, transparent);
+  padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line);
+}
+.topo-node {
+  position: relative;
+  border: 1px solid var(--line); border-radius: 14px;
+  background: color-mix(in srgb, var(--bg-elevated) 92%, transparent);
+  backdrop-filter: blur(6px);
+  box-shadow: 0 8px 22px rgba(0,0,0,.08);
+  transition: border-color 160ms ease, box-shadow 160ms ease, opacity 160ms ease;
+  box-sizing: border-box;
+}
+.topo-node.hub-frame {
+  display: flex; flex-direction: column;
+  padding: 0; overflow: visible;
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--accent) 8%, var(--bg-elevated)) 0 70px, color-mix(in srgb, var(--bg) 55%, var(--bg-elevated)) 70px 100%);
+  border-width: 1.5px;
+}
+.topo-node.hub-frame.online { border-color: color-mix(in srgb, var(--ok, #2f9e44) 55%, var(--line)); }
+.topo-node.hub-frame.over {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent), 0 12px 28px rgba(0,0,0,.12);
+}
+.topo-node.hub-frame.reject.over {
+  border-color: var(--danger, #c44);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--danger, #c44) 45%, transparent);
+}
+.topo-node.hub-frame.cam { border-style: dashed; }
+.topo-hub-chrome {
+  display: flex; flex-direction: column; gap: 4px;
+  width: 100%; box-sizing: border-box;
+  min-height: 70px; padding: 12px 14px 10px;
+  border: 0; background: transparent; color: inherit; font: inherit;
+  text-align: left; cursor: pointer; border-radius: 14px 14px 0 0;
+}
+.topo-hub-chrome:hover { background: color-mix(in srgb, var(--accent) 6%, transparent); }
+.topo-hub-chrome-main {
+  display: flex; align-items: center; gap: 8px; min-width: 0;
+}
+.topo-hub-chrome-main .topo-node-title { flex: 1; min-width: 0; }
+.topo-hub-chrome-meta {
+  display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+  font-size: var(--text-xs); padding-left: 18px;
+}
+.topo-hub-body {
+  flex: 1; min-height: 0; position: relative;
+  margin: 0 10px 10px; border-radius: 10px;
+  border: 1px dashed color-mix(in srgb, var(--line) 80%, transparent);
+  background: color-mix(in srgb, var(--bg) 35%, transparent);
+}
+.topo-hub-dropzone {
+  position: absolute; inset: 0;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 4px; padding: 16px; text-align: center; pointer-events: none;
+}
+.topo-hub-dropzone-title { font-weight: 600; font-size: var(--text-sm); }
+.topo-node.fabric-node {
+  display: flex; align-items: center; gap: 12px;
+  padding: 14px 16px;
+  border-radius: 16px;
+  border: 1.5px solid color-mix(in srgb, var(--accent) 40%, var(--line));
+  background:
+    radial-gradient(circle at 20% 30%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 55%),
+    color-mix(in srgb, var(--bg-elevated) 94%, transparent);
+}
+.topo-fabric-icon {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 40px; height: 40px; border-radius: 12px; flex-shrink: 0;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--line));
+}
+.topo-fabric-body {
+  display: flex; flex-direction: column; gap: 2px; min-width: 0;
+  font-size: var(--text-sm);
+}
+.topo-fabric-body strong { font-size: var(--text-sm); line-height: 1.3; }
+.topo-node.panel-node {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 10px 12px; min-width: 160px; max-width: 220px;
+  cursor: pointer; color: inherit; font: inherit; text-align: left;
+}
+.topo-node-badge {
+  flex-shrink: 0;
+  font-size: 0.68rem; color: var(--muted); letter-spacing: 0.04em;
+  border: 1px solid var(--line); border-radius: 999px; padding: 1px 7px;
+  background: color-mix(in srgb, var(--bg-elevated) 80%, transparent);
+}
+.topo-node-title {
+  font-weight: 700; font-size: var(--text-sm); line-height: 1.35;
+  white-space: normal; overflow-wrap: anywhere; word-break: break-word;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.topo-node.leaf {
+  display: flex; flex-direction: column; gap: 6px;
+  padding: 8px 10px 10px; cursor: pointer;
+  background: color-mix(in srgb, var(--bg-elevated) 96%, transparent);
+}
+.topo-leaf-top {
+  display: grid; grid-template-columns: 18px 1fr 10px; align-items: center; gap: 4px;
+}
+.topo-node-body { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
+.topo-node.dim, .topo-mod.dim { opacity: 0.32; }
+.topo-node.hit, .topo-mod.hit, .topo-tree tr.hit {
+  outline: 2px solid var(--accent); outline-offset: 0;
+}
+.topo-node.sel, .topo-mod.sel { border-color: var(--accent); }
+.topo-node.dragging, .topo-mod.dragging { opacity: 0.45; }
+.topo-canvas-empty {
+  color: var(--muted); font-size: var(--text-sm);
+  background: color-mix(in srgb, var(--bg-elevated) 90%, transparent);
+  border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px;
+  margin-top: 48px !important;
+}
+.topo-canvas-panels { display: flex; gap: 12px; margin: 0 0 8px 8px !important; }
+
 .topo-mod {
   display: grid;
   grid-template-columns: 22px 64px minmax(0, 1.2fr) minmax(0, 1fr) auto 10px;
@@ -1082,41 +1260,124 @@ button.pulse-stat:hover { border-color: var(--accent); background: var(--bg-hove
   padding: 8px 10px; border-radius: 10px;
   border: 1px solid var(--line); background: var(--bg-elevated);
   font-size: var(--text-sm); cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease;
 }
-.topo-mod.dragging { opacity: 0.5; }
 .topo-mod.overlay {
   background: var(--bg-elevated); border-color: var(--accent);
   box-shadow: 0 8px 24px rgba(0,0,0,.18); width: 280px;
 }
-.topo-mod.channel { cursor: pointer; }
 .topo-grip {
   border: 0; background: transparent; color: var(--muted); padding: 0;
   cursor: grab; display: inline-flex; align-items: center;
 }
 .topo-kind { color: var(--muted); font-size: var(--text-xs); white-space: nowrap; }
-.topo-mod-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.topo-pv { font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.topo-mod-name {
+  font-weight: 600; line-height: 1.35;
+  white-space: normal; overflow-wrap: anywhere; word-break: break-word;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.topo-node .topo-mod-name { -webkit-line-clamp: 2; }
+.topo-pv {
+  font-variant-numeric: tabular-nums; line-height: 1.3;
+  white-space: normal; overflow-wrap: anywhere;
+  transition: color 200ms ease, transform 200ms ease;
+}
 .topo-pin {
-  font-size: var(--text-xs); color: var(--muted);
-  border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; white-space: nowrap;
+  font-size: var(--text-xs); color: var(--muted); width: fit-content; max-width: 100%;
+  border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.topo-terminals {
-  border: 1px dashed var(--line); border-radius: 12px; padding: var(--space-3);
-}
-.topo-terminals h3 { margin: 0 0 8px; font-size: var(--text-sm); }
 .topo-terminal {
-  display: flex; align-items: center; gap: 8px; padding: 6px 0; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 8px; padding: 6px 10px; cursor: pointer;
+  border: 1px dashed var(--line); border-radius: 999px; background: var(--bg-elevated);
+  color: inherit; font: inherit;
 }
 .topo-tree {
   width: 100%; border-collapse: collapse; font-size: var(--text-sm);
+  overflow: auto;
 }
 .topo-tree th, .topo-tree td {
   border-bottom: 1px solid var(--line); padding: 8px 10px; text-align: left;
 }
-.topo-tree tr { cursor: pointer; }
-.topo-tree tr.over { background: var(--bg-hover); outline: 1px solid var(--accent); }
-.topo-tree tr.dragging { opacity: 0.5; }
+.topo-tree tr { cursor: pointer; transition: background 120ms ease; }
+.topo-tree tr:hover { background: var(--bg-hover); }
 .topo-point { display: flex; flex-direction: column; gap: 6px; }
+
+/* 轮询倒计时环 */
+.topo-poll-ring {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 26px; height: 26px; border-radius: 50%;
+  transition: transform 200ms ease, background 200ms ease;
+}
+.topo-poll-ring.flash {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  transform: scale(1.08);
+}
+.topo-poll-track {
+  fill: none; stroke: var(--line); stroke-width: 3;
+}
+.topo-poll-prog {
+  fill: none; stroke: var(--accent); stroke-width: 3;
+  stroke-linecap: round;
+  stroke-dasharray: 88;
+  stroke-dashoffset: 0;
+  transform: rotate(-90deg); transform-origin: 18px 18px;
+  animation-name: topo-poll-spin;
+  animation-timing-function: linear;
+  animation-iteration-count: 1;
+  animation-fill-mode: forwards;
+}
+@keyframes topo-poll-spin {
+  from { stroke-dashoffset: 0; }
+  to { stroke-dashoffset: 88; }
+}
+
+/* 读数刷新闪动 */
+.pv-flash .topo-pv,
+.topo-pv.pv-flash,
+dd.pv-flash,
+tr.pv-flash td {
+  animation: topo-pv-flash 650ms ease;
+}
+@keyframes topo-pv-flash {
+  0% { color: var(--accent); transform: translateY(-1px); }
+  100% { color: inherit; transform: none; }
+}
+.topo-node.pv-flash {
+  animation: topo-node-flash 650ms ease;
+}
+@keyframes topo-node-flash {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 45%, transparent); }
+  100% { box-shadow: 0 8px 22px rgba(0,0,0,.08); }
+}
+
+/* ESP 接线面板 */
+.topo-wiring { display: flex; flex-direction: column; gap: 8px; }
+.topo-wiring-note { margin: 0; font-size: var(--text-xs); line-height: 1.4; }
+.topo-wiring-board {
+  border: 1px solid var(--line); border-radius: 12px; padding: 12px;
+  background: var(--bg); display: flex; flex-direction: column; gap: 10px;
+}
+.topo-wiring-chip {
+  display: inline-flex; align-items: baseline; gap: 8px;
+  padding: 8px 12px; border-radius: 10px; width: fit-content;
+  border: 1px solid var(--line); background: var(--bg-elevated);
+}
+.topo-wiring-chip.eth {
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--line));
+}
+.topo-wiring-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.topo-wiring-list li {
+  display: grid; grid-template-columns: 88px minmax(0, 1fr) minmax(0, 1.1fr);
+  gap: 8px; align-items: baseline; font-size: var(--text-sm);
+}
+.topo-wiring-list.compact li { grid-template-columns: 88px minmax(0, 1fr); }
+.topo-wiring-pin {
+  font-size: var(--text-xs); padding: 2px 6px; border-radius: 6px;
+  border: 1px solid var(--line); background: var(--bg-elevated); width: fit-content;
+}
+.topo-wiring-role { font-weight: 600; }
+.topo-wiring-net { display: flex; flex-direction: column; gap: 8px; padding-top: 4px; border-top: 1px dashed var(--line); }
 .page-pulse-bar {
   display: flex; align-items: center; gap: 10px; width: 100%;
   border: 0; background: transparent; color: inherit; font: inherit;

@@ -1,0 +1,1 @@
+const n={none:"未采集",pending:"待重采",accepted:"可开门",verified:"已验证",rejected:"已停用"};function t(e){switch(e){case"verified":return"ok";case"accepted":return"ok";case"pending":return"info";case"rejected":return"danger";default:return"muted"}}export{n as S,t as s};

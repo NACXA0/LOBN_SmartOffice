@@ -16,6 +16,15 @@ export default defineConfig({
     emptyOutDir: true,
     assetsDir: "assets",
     sourcemap: false,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          react: ["react", "react-dom", "react-router-dom"],
+          dnd: ["@dnd-kit/core", "@dnd-kit/utilities"],
+          xyflow: ["@xyflow/react", "@xyflow/system"],
+        },
+      },
+    },
   },
   server: {
     host: "127.0.0.1",

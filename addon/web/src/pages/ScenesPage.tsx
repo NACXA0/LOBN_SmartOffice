@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { Flame, Plus } from "lucide-react";
 import { api, type SceneDevice, type SceneSummary, type Space } from "@/api/client";
-import { DeviceTopology } from "@/components/topology/DeviceTopology";
+import { DeviceTopology, TOPO_POLL_MS } from "@/components/topology/DeviceTopology";
 import { Drawer, DrawerSection } from "@/components/ui/Drawer";
 import { PagePulse } from "@/components/ui/PagePulse";
 import { useToast } from "@/components/ui/Toast";
@@ -187,35 +187,54 @@ export function SceneDetailPage() {
   const [binding, setBinding] = useState(false);
   const [bindIds, setBindIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
+  const [authBlocked, setAuthBlocked] = useState(false);
+  const [loadError, setLoadError] = useState("");
+  const authBlockedRef = useRef(false);
+  authBlockedRef.current = authBlocked;
 
-  const load = useCallback(async () => {
-    if (!sceneId) return;
-    setLoading(true);
-    try {
-      const [sc, dev, sp] = await Promise.all([
-        api.sceneDetail(sceneId),
-        api.listDevices({ scene_id: sceneId }),
-        api.listSpaces(),
-      ]);
-      setDetail(sc);
-      setDevices(dev.items || []);
-      setAllSpaces(sp.items || []);
-      setBindIds((sc.space_ids as string[]) || []);
-    } catch (e) {
-      toast.push(String(e instanceof Error ? e.message : e));
-    } finally {
-      setLoading(false);
-    }
-  }, [sceneId, toast]);
+  const load = useCallback(
+    async (force = false) => {
+      if (!sceneId) return;
+      if (authBlockedRef.current && !force) return;
+      setLoading(true);
+      try {
+        const [sc, dev, sp] = await Promise.all([
+          api.sceneDetail(sceneId),
+          api.listDevices({ scene_id: sceneId }),
+          api.listSpaces(),
+        ]);
+        setDetail(sc);
+        setDevices(dev.items || []);
+        setAllSpaces(sp.items || []);
+        setBindIds((sc.space_ids as string[]) || []);
+        setLoadError("");
+        setAuthBlocked(false);
+      } catch (e) {
+        const msg = String(e instanceof Error ? e.message : e);
+        setLoadError(msg);
+        if (/ha_auth|未通过 HA 鉴权|未登录|401|unauthorized/i.test(msg)) {
+          setAuthBlocked(true);
+        }
+        toast.push(msg);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [sceneId, toast],
+  );
 
   useEffect(() => {
-    load();
+    void load(true);
+  }, [load]);
+
+  useEffect(() => {
+    if (authBlocked) return;
     const tick = throttle(() => {
       void load();
-    }, 15000);
-    const t = window.setInterval(tick, 15000);
+    }, TOPO_POLL_MS);
+    const t = window.setInterval(tick, TOPO_POLL_MS);
     return () => window.clearInterval(t);
-  }, [load]);
+  }, [load, authBlocked]);
 
   const onlineN = devices.filter((d) => d.online).length;
   const offlineN = devices.length - onlineN;
@@ -316,12 +335,35 @@ export function SceneDetailPage() {
         )}
       </PagePulse>
 
+      {authBlocked || loadError ? (
+        <div className="dt-empty" style={{ minHeight: 160, marginBottom: 12 }}>
+          <span>{loadError || "鉴权失败"}</span>
+          <div className="btn-row">
+            <button
+              type="button"
+              className="btn primary"
+              onClick={() => {
+                setAuthBlocked(false);
+                setLoadError("");
+                void load(true);
+              }}
+            >
+              重试加载
+            </button>
+          </div>
+        </div>
+      ) : null}
+
       <DeviceTopology
         sceneId={sceneId}
         sceneName={String(detail?.name || sceneId)}
         devices={devices}
         spaceIds={spaceIds}
-        onReload={load}
+        onReload={() => {
+          setAuthBlocked(false);
+          void load(true);
+        }}
+        pollMs={TOPO_POLL_MS}
       />
 
       <Drawer

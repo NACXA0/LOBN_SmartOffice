@@ -539,7 +539,15 @@ if WEB.is_dir():
 
 @app.get("/")
 async def index() -> FileResponse:
-    return FileResponse(WEB / "index.html")
+    # 入口 HTML 禁止缓存，避免店内浏览器一直吃旧 index → 空页 / 旧 chunk
+    return FileResponse(
+        WEB / "index.html",
+        headers={
+            "Cache-Control": "no-cache, no-store, must-revalidate",
+            "Pragma": "no-cache",
+            "Expires": "0",
+        },
+    )
 
 
 @app.get("/favicon.ico")

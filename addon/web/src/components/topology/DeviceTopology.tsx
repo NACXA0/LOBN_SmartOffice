@@ -15,11 +15,15 @@ import { GripVertical, Plus, Redo2, Save, Undo2 } from "lucide-react";
 import { api, type SceneDevice } from "@/api/client";
 import { Drawer, DrawerSection } from "@/components/ui/Drawer";
 import { useToast } from "@/components/ui/Toast";
+import { EspWiringPanel } from "./EspWiringPanel";
+import { PollRing } from "./PollRing";
+import { TopoCanvas } from "./TopoCanvas";
 import { processValueText, relativeTime } from "./processValue";
 import {
   KIND_LABEL,
   PALETTE_GROUPS,
   PRESET_CLASSROOM_S3,
+  REGISTER_KINDS,
   categoryOf,
   isCamera,
   isChannel,
@@ -32,12 +36,15 @@ import {
 } from "./types";
 import { useTopoDraft } from "./useTopoDraft";
 
+export const TOPO_POLL_MS = 15000;
+
 type Props = {
   sceneId: string;
   sceneName: string;
   devices: SceneDevice[];
   spaceIds: string[];
   onReload: () => void;
+  pollMs?: number;
 };
 
 function toDraft(d: SceneDevice): DraftDevice {
@@ -56,6 +63,7 @@ function ModuleRow({
   highlighted,
   selected,
   onSelect,
+  flashId,
 }: {
   d: DraftDevice;
   dimmed?: boolean;
@@ -63,20 +71,20 @@ function ModuleRow({
   highlighted?: boolean;
   selected?: boolean;
   onSelect: (d: DraftDevice) => void;
+  flashId?: string | null;
 }) {
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
     id: `dev:${d.id}`,
     data: { deviceId: d.id },
-    disabled: isHost(d.kind) || isCamera(d.kind) || isChannel(d.kind) || d.kind === "panel",
+    disabled: !isIo(d.kind),
   });
-  const draggable = isIo(d.kind);
   return (
     <div
       ref={setNodeRef}
-      className={`topo-mod${dimmed ? " dim" : ""}${hit || highlighted ? " hit" : ""}${selected ? " sel" : ""}${isDragging ? " dragging" : ""}`}
+      className={`topo-mod${dimmed ? " dim" : ""}${hit || highlighted ? " hit" : ""}${selected ? " sel" : ""}${isDragging ? " dragging" : ""}${flashId === d.id ? " pv-flash" : ""}`}
       onClick={() => onSelect(d)}
     >
-      {draggable ? (
+      {isIo(d.kind) ? (
         <button type="button" className="topo-grip" {...listeners} {...attributes} aria-label="拖动" title="拖动">
           <GripVertical size={14} />
         </button>
@@ -92,118 +100,13 @@ function ModuleRow({
   );
 }
 
-function EspRack({
-  esp,
-  children,
-  childrenList,
-  dimmed,
-  hit,
-  selected,
-  onSelect,
-}: {
-  esp: DraftDevice;
-  children: React.ReactNode;
-  childrenList: DraftDevice[];
-  dimmed?: boolean;
-  hit?: boolean;
-  selected?: boolean;
-  onSelect: (d: DraftDevice) => void;
-}) {
-  const { setNodeRef, isOver } = useDroppable({ id: `host:${esp.id}`, data: { hostId: esp.id, kind: esp.kind } });
-  const pins = ((esp.config as { pins?: Record<string, string> })?.pins || PRESET_CLASSROOM_S3.pins) as Record<
-    string,
-    string
-  >;
-  const preset = String((esp.config as { preset?: string })?.preset || PRESET_CLASSROOM_S3.id);
-  return (
-    <section
-      ref={setNodeRef}
-      className={`topo-rack${isOver ? " over" : ""}${dimmed ? " dim" : ""}${hit ? " hit" : ""}${selected ? " sel" : ""}`}
-    >
-      <header className="topo-rack-head" onClick={() => onSelect(esp)}>
-        <span className={`dot ${esp.online ? "ok" : "muted"}`} />
-        <strong>{esp.name || esp.id}</strong>
-        <span className="muted">ESP32</span>
-      </header>
-      <div className="topo-rack-meta muted">
-        {String((esp.status as { room_id?: string })?.room_id || esp.space_id || "—")} ·{" "}
-        {esp.online ? "在线" : "尚未上报"}
-      </div>
-      <div className="topo-slots">
-        {childrenList.length === 0 ? <p className="topo-empty-slot">把左侧器件拖到这里。</p> : children}
-      </div>
-      <footer className="topo-rack-foot muted">
-        {preset === PRESET_CLASSROOM_S3.id
-          ? PRESET_CLASSROOM_S3.label
-          : `自定义 · 继电器 ${pins.relay || "—"} · 门磁 ${pins.contact || "—"} · 温湿度 ${pins.dht || "—"}`}
-        。改引脚后需要重新烧录。
-      </footer>
-    </section>
-  );
-}
-
-function CameraRack({
-  cam,
-  channels,
-  dimmed,
-  hit,
-  selected,
-  onSelect,
-  onChannelNav,
-}: {
-  cam: DraftDevice;
-  channels: DraftDevice[];
-  dimmed?: boolean;
-  hit?: boolean;
-  selected?: boolean;
-  onSelect: (d: DraftDevice) => void;
-  onChannelNav: (d: DraftDevice) => void;
-}) {
-  const { setNodeRef, isOver } = useDroppable({
-    id: `host:${cam.id}`,
-    data: { hostId: cam.id, kind: "camera" },
-  });
-  return (
-    <section
-      ref={setNodeRef}
-      className={`topo-rack cam${isOver ? " reject" : ""}${dimmed ? " dim" : ""}${hit ? " hit" : ""}${selected ? " sel" : ""}`}
-    >
-      <header className="topo-rack-head" onClick={() => onSelect(cam)}>
-        <span className={`dot ${cam.online ? "ok" : "muted"}`} />
-        <strong>{cam.name || cam.id}</strong>
-        <span className="muted">智能监控</span>
-      </header>
-      <div className="topo-rack-meta muted">{cam.online ? "在线" : "离线"} · 分析通道不可拖到 ESP</div>
-      <div className="topo-slots">
-        {channels.map((ch) => (
-          <div
-            key={ch.id}
-            className={`topo-mod channel${selected && false ? "" : ""}`}
-            onClick={() => {
-              onSelect(ch);
-              onChannelNav(ch);
-            }}
-          >
-            <span className="topo-grip muted" />
-            <span className="topo-kind">通道</span>
-            <span className="topo-mod-name">{ch.name || ch.id}</span>
-            <span className="topo-pv">{processValueText(ch)}</span>
-            <span className="topo-pin">{pinSummary(ch)}</span>
-            <span className={`dot ${ch.online ? "ok" : "muted"}`} />
-          </div>
-        ))}
-      </div>
-    </section>
-  );
-}
-
-export function DeviceTopology({ sceneId, sceneName, devices, spaceIds, onReload }: Props) {
+export function DeviceTopology({ sceneId, sceneName, devices, spaceIds, onReload, pollMs = TOPO_POLL_MS }: Props) {
   const toast = useToast();
   const navigate = useNavigate();
   const initial = useMemo(() => devices.map(toDraft), [devices]);
   const { draft, dirty, canUndo, canRedo, commit, undo, redo, resetFromServer, mergeLive, markSaved } =
     useTopoDraft(initial);
-  const [view, setView] = useState<TopoView>("rack");
+  const [view, setView] = useState<TopoView>("graph");
   const [q, setQ] = useState("");
   const [cat, setCat] = useState<TopoCategory>("all");
   const [onlyMatch, setOnlyMatch] = useState(false);
@@ -211,16 +114,18 @@ export function DeviceTopology({ sceneId, sceneName, devices, spaceIds, onReload
   const [selected, setSelected] = useState<DraftDevice | null>(null);
   const [saving, setSaving] = useState(false);
   const [registerOpen, setRegisterOpen] = useState(false);
-  const [regKind, setRegKind] = useState("climate");
+  const [regKind, setRegKind] = useState<string>("climate");
   const [regName, setRegName] = useState("");
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [pollTick, setPollTick] = useState(0);
+  const [flashId, setFlashId] = useState<string | null>(null);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
   const trayDrop = useDroppable({ id: "tray:unhosted", data: { hostId: "", kind: "tray" } });
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
   const saveRef = useRef<() => Promise<void>>(async () => undefined);
+  const prevLive = useRef<Map<string, string>>(new Map());
 
-  // 服务端列表变化：首次/保存后重置；轮询时只合并实时量
   const bootRef = useMemo(() => ({ keyed: "" }), []);
   useEffect(() => {
     const key = devices
@@ -237,14 +142,30 @@ export function DeviceTopology({ sceneId, sceneName, devices, spaceIds, onReload
       resetFromServer(devices.map(toDraft));
       return;
     }
-    mergeLive(devices.map(toDraft));
+    // 实时量合并 + 读数变化闪一下
+    const next = devices.map(toDraft);
+    let changed: string | null = null;
+    for (const d of next) {
+      const sig = `${d.online}|${JSON.stringify(d.status || {})}`;
+      const prev = prevLive.current.get(d.id);
+      if (prev != null && prev !== sig && (isIo(d.kind) || isChannel(d.kind) || isCamera(d.kind))) {
+        changed = d.id;
+      }
+      prevLive.current.set(d.id, sig);
+    }
+    mergeLive(next);
+    setPollTick((n) => n + 1);
+    if (changed) {
+      setFlashId(changed);
+      window.setTimeout(() => setFlashId(null), 700);
+    }
   }, [devices, dirty, mergeLive, resetFromServer, bootRef]);
 
   useEffect(() => {
     if (!selected) return;
     const live = draft.find((d) => d.id === selected.id);
-    if (live && live !== selected) setSelected(live);
-  }, [draft, selected]);
+    if (live) setSelected(live);
+  }, [draft]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const onBefore = (e: BeforeUnloadEvent) => {
@@ -297,30 +218,14 @@ export function DeviceTopology({ sceneId, sceneName, devices, spaceIds, onReload
   );
 
   const matchIds = useMemo(() => new Set(draft.filter(matches).map((d) => d.id)), [draft, matches]);
-
   const hosts = useMemo(() => draft.filter((d) => isHost(d.kind)), [draft]);
   const cameras = useMemo(() => draft.filter((d) => isCamera(d.kind)), [draft]);
   const panels = useMemo(() => draft.filter((d) => d.kind === "panel"), [draft]);
-  const unhosted = useMemo(
-    () => draft.filter((d) => isIo(d.kind) && !d.host_id),
-    [draft],
-  );
-
+  const unhosted = useMemo(() => draft.filter((d) => isIo(d.kind) && !d.host_id), [draft]);
   const childrenOf = useCallback(
     (hostId: string) => draft.filter((d) => d.host_id === hostId && (isIo(d.kind) || isChannel(d.kind))),
     [draft],
   );
-
-  function visibleChild(d: DraftDevice) {
-    if (!onlyMatch) return true;
-    return matchIds.has(d.id) || highlight.has(d.id);
-  }
-
-  function rackVisible(host: DraftDevice) {
-    if (!onlyMatch) return true;
-    if (matchIds.has(host.id) || highlight.has(host.id)) return true;
-    return childrenOf(host.id).some((c) => matchIds.has(c.id) || highlight.has(c.id));
-  }
 
   async function save() {
     setSaving(true);
@@ -382,7 +287,7 @@ export function DeviceTopology({ sceneId, sceneName, devices, spaceIds, onReload
       }
       const host = draft.find((d) => d.id === hostId);
       if (!host || !isHost(host.kind)) {
-        toast.push("只能挂到 ESP 机架");
+        toast.push("只能挂到 ESP 节点");
         return;
       }
       const moving = draft.find((d) => d.id === deviceId);
@@ -397,9 +302,18 @@ export function DeviceTopology({ sceneId, sceneName, devices, spaceIds, onReload
   async function addEsp() {
     try {
       const row = await api.addSceneEsp(sceneId, { space_id: spaceIds[0] || "", name: "" });
-      commit((prev) => [...prev, toDraft(row)]);
-      toast.push("已新增 ESP（未保存到草稿外：请点保存）");
-      // API 已写入；同步 saved 侧避免冲突——仍要求用户感知：重新拉取
+      const withBoard = {
+        ...toDraft(row),
+        config: {
+          ...(toDraft(row).config || {}),
+          board: "esp32-s3",
+          net: "w5500",
+          preset: PRESET_CLASSROOM_S3.id,
+          pins: { ...PRESET_CLASSROOM_S3.pins },
+        },
+      };
+      commit((prev) => [...prev, withBoard]);
+      toast.push("已新增 ESP，请点保存写入");
       onReload();
     } catch (e) {
       toast.push(String(e instanceof Error ? e.message : e));
@@ -412,10 +326,10 @@ export function DeviceTopology({ sceneId, sceneName, devices, spaceIds, onReload
     const pins =
       regKind === "climate"
         ? { dht: PRESET_CLASSROOM_S3.pins.dht }
-        : regKind === "relay"
-          ? { relay: PRESET_CLASSROOM_S3.pins.relay }
-          : regKind === "contact"
-            ? { contact: PRESET_CLASSROOM_S3.pins.contact }
+        : regKind === "contact"
+          ? { contact: PRESET_CLASSROOM_S3.pins.contact }
+          : regKind === "pir"
+            ? { gpio: PRESET_CLASSROOM_S3.pins.pir }
             : {};
     commit((prev) => [
       ...prev,
@@ -435,7 +349,7 @@ export function DeviceTopology({ sceneId, sceneName, devices, spaceIds, onReload
     ]);
     setRegisterOpen(false);
     setRegName("");
-    toast.push("已加入未接线，拖到 ESP 后保存");
+    toast.push("已加入未接线，拖到 ESP 节点后保存");
   }
 
   function updateSelected(patch: Partial<DraftDevice>) {
@@ -478,11 +392,11 @@ export function DeviceTopology({ sceneId, sceneName, devices, spaceIds, onReload
       <div className="topo-toolbar">
         <div className="topo-toolbar-left">
           <span className="muted">消防教室 / {sceneName}</span>
+          <PollRing periodMs={pollMs} tick={pollTick} title="过程值刷新" />
           <div className="choice-chips">
             {(
               [
-                ["rack", "机架"],
-                ["tree", "树形"],
+                ["graph", "拓扑图"],
                 ["list", "列表"],
               ] as const
             ).map(([id, label]) => (
@@ -513,8 +427,6 @@ export function DeviceTopology({ sceneId, sceneName, devices, spaceIds, onReload
                 ["climate", "气候"],
                 ["access", "门禁"],
                 ["presence", "存在"],
-                ["identity", "身份"],
-                ["input", "输入"],
                 ["cctv", "智能监控"],
               ] as const
             ).map(([id, label]) => (
@@ -587,6 +499,7 @@ export function DeviceTopology({ sceneId, sceneName, devices, spaceIds, onReload
                 ))}
               </div>
             ))}
+            <p className="muted topo-pal-foot">当前现场：监控 · ESP32 · DHT11 · 门磁 · 人体红外</p>
             <div className={`topo-pal-unhosted${trayDrop.isOver ? " over" : ""}`}>
               <div className="topo-pal-label">未接线</div>
               {unhosted.filter((d) => !onlyMatch || matchIds.has(d.id)).map((d) => (
@@ -598,133 +511,30 @@ export function DeviceTopology({ sceneId, sceneName, devices, spaceIds, onReload
                   highlighted={highlight.has(d.id)}
                   selected={selected?.id === d.id}
                   onSelect={setSelected}
+                  flashId={flashId}
                 />
               ))}
-              {unhosted.length === 0 ? <p className="muted">拖到右侧 ESP 机架完成接线。</p> : null}
+              {unhosted.length === 0 ? <p className="muted">拖到右侧 ESP 节点完成接线。</p> : null}
             </div>
           </aside>
 
           <main className="topo-work">
-            {view === "rack" ? (
-              <>
-                {hosts.filter(rackVisible).map((esp) => {
-                  const kids = childrenOf(esp.id).filter(visibleChild);
-                  const dim =
-                    Boolean(q || cat !== "all") &&
-                    !matchIds.has(esp.id) &&
-                    !highlight.has(esp.id) &&
-                    !kids.some((c) => matchIds.has(c.id) || highlight.has(c.id));
-                  return (
-                    <EspRack
-                      key={esp.id}
-                      esp={esp}
-                      childrenList={kids}
-                      dimmed={dim}
-                      hit={matchIds.has(esp.id) || highlight.has(esp.id)}
-                      selected={selected?.id === esp.id}
-                      onSelect={setSelected}
-                    >
-                      {kids.map((c) => (
-                        <ModuleRow
-                          key={c.id}
-                          d={c}
-                          dimmed={Boolean(q || cat !== "all") && !matchIds.has(c.id) && !highlight.has(c.id)}
-                          hit={matchIds.has(c.id)}
-                          highlighted={highlight.has(c.id)}
-                          selected={selected?.id === c.id}
-                          onSelect={setSelected}
-                        />
-                      ))}
-                    </EspRack>
-                  );
-                })}
-                {cameras.filter(rackVisible).map((cam) => {
-                  const chans = childrenOf(cam.id).filter((c) => isChannel(c.kind)).filter(visibleChild);
-                  return (
-                    <CameraRack
-                      key={cam.id}
-                      cam={cam}
-                      channels={chans}
-                      dimmed={Boolean(q || cat !== "all") && !matchIds.has(cam.id) && !highlight.has(cam.id)}
-                      hit={matchIds.has(cam.id) || highlight.has(cam.id)}
-                      selected={selected?.id === cam.id}
-                      onSelect={setSelected}
-                      onChannelNav={channelNav}
-                    />
-                  );
-                })}
-                {panels.length > 0 ? (
-                  <section className="topo-terminals">
-                    <h3>其他终端</h3>
-                    {panels.map((p) => (
-                      <div key={p.id} className="topo-terminal" onClick={() => setSelected(p)}>
-                        <span className={`dot ${p.online ? "ok" : "muted"}`} />
-                        <span>{p.name || p.id}</span>
-                        <span className="muted">{p.online ? "在线" : "离线"}</span>
-                      </div>
-                    ))}
-                  </section>
-                ) : null}
-                {hosts.length === 0 && cameras.length === 0 ? (
-                  <div className="dt-empty">
-                    <span>暂无 ESP。可新增 ESP，或使用「一键接入」登记大门设备。</span>
-                  </div>
-                ) : null}
-                {onlyMatch && matchIds.size === 0 ? <p className="muted">没有符合的器件。</p> : null}
-              </>
-            ) : null}
-
-            {view === "tree" ? (
-              <table className="topo-tree">
-                <thead>
-                  <tr>
-                    <th>名称</th>
-                    <th>级别</th>
-                    <th>类型</th>
-                    <th>接线</th>
-                    <th>引脚</th>
-                    <th>过程值</th>
-                    <th>在线</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {hosts.map((esp) => (
-                    <HostTreeRows
-                      key={esp.id}
-                      host={esp}
-                      kids={childrenOf(esp.id)}
-                      matchIds={matchIds}
-                      highlight={highlight}
-                      onlyMatch={onlyMatch}
-                      onSelect={setSelected}
-                      levelLabel="终端"
-                      droppable
-                    />
-                  ))}
-                  {cameras.map((cam) => (
-                    <HostTreeRows
-                      key={cam.id}
-                      host={cam}
-                      kids={childrenOf(cam.id)}
-                      matchIds={matchIds}
-                      highlight={highlight}
-                      onlyMatch={onlyMatch}
-                      onSelect={setSelected}
-                      levelLabel="终端"
-                      droppable={false}
-                    />
-                  ))}
-                  {unhosted.map((d) => (
-                    <TreeIoRow
-                      key={d.id}
-                      d={d}
-                      hostName="未接线"
-                      hit={matchIds.has(d.id) || highlight.has(d.id)}
-                      onSelect={setSelected}
-                    />
-                  ))}
-                </tbody>
-              </table>
+            {view === "graph" ? (
+              <TopoCanvas
+                hosts={hosts}
+                cameras={cameras}
+                panels={panels}
+                childrenOf={childrenOf}
+                matchIds={matchIds}
+                highlight={highlight}
+                onlyMatch={onlyMatch}
+                q={q}
+                cat={cat}
+                selected={selected}
+                onSelect={setSelected}
+                onChannelNav={channelNav}
+                flashId={flashId}
+              />
             ) : null}
 
             {view === "list" ? (
@@ -742,7 +552,7 @@ export function DeviceTopology({ sceneId, sceneName, devices, spaceIds, onReload
                   {draft
                     .filter((d) => !onlyMatch || matchIds.has(d.id))
                     .map((d) => (
-                      <tr key={d.id} onClick={() => setSelected(d)}>
+                      <tr key={d.id} onClick={() => setSelected(d)} className={flashId === d.id ? "pv-flash" : ""}>
                         <td>{d.name}</td>
                         <td>{KIND_LABEL[d.kind]}</td>
                         <td>{d.host_id || "—"}</td>
@@ -753,6 +563,7 @@ export function DeviceTopology({ sceneId, sceneName, devices, spaceIds, onReload
                 </tbody>
               </table>
             ) : null}
+            {onlyMatch && matchIds.size === 0 ? <p className="muted">没有符合的器件。</p> : null}
           </main>
         </div>
         <DragOverlay>
@@ -782,115 +593,133 @@ export function DeviceTopology({ sceneId, sceneName, devices, spaceIds, onReload
             <DrawerSection title="过程值">
               <dl className="drawer-kv">
                 <dt>读数</dt>
-                <dd>{processValueText(selected)}</dd>
+                <dd className={flashId === selected.id ? "pv-flash" : undefined}>{processValueText(selected)}</dd>
                 <dt>质量</dt>
                 <dd>{String(selected.quality || selected.status?.quality || "—")}</dd>
                 <dt>更新</dt>
                 <dd>{relativeTime(selected.last_seen_at)}</dd>
               </dl>
             </DrawerSection>
-            <DrawerSection title="接线">
-              <label className="field">名称</label>
-              <input
-                className="input"
-                value={selected.name}
-                onChange={(e) => updateSelected({ name: e.target.value })}
-              />
-              {isIo(selected.kind) ? (
-                <>
-                  <label className="field">所属 ESP</label>
-                  <div className="choice-chips">
+
+            {isHost(selected.kind) ? (
+              <DrawerSection title="接线与板型">
+                <label className="field">名称</label>
+                <input
+                  className="input"
+                  value={selected.name}
+                  onChange={(e) => updateSelected({ name: e.target.value })}
+                />
+                <EspWiringPanel device={selected} onChange={updateSelected} />
+              </DrawerSection>
+            ) : null}
+
+            {isIo(selected.kind) ? (
+              <DrawerSection title="接线">
+                <label className="field">名称</label>
+                <input
+                  className="input"
+                  value={selected.name}
+                  onChange={(e) => updateSelected({ name: e.target.value })}
+                />
+                <label className="field">所属 ESP</label>
+                <div className="choice-chips">
+                  <button
+                    type="button"
+                    className={`choice-chip${!selected.host_id ? " active" : ""}`}
+                    onClick={() => updateSelected({ host_id: "" })}
+                  >
+                    未接线
+                  </button>
+                  {hosts.map((h) => (
                     <button
+                      key={h.id}
                       type="button"
-                      className={`choice-chip${!selected.host_id ? " active" : ""}`}
-                      onClick={() => updateSelected({ host_id: "" })}
+                      className={`choice-chip${selected.host_id === h.id ? " active" : ""}`}
+                      onClick={() => updateSelected({ host_id: h.id })}
                     >
-                      未接线
+                      {h.name || h.id}
                     </button>
-                    {hosts.map((h) => (
-                      <button
-                        key={h.id}
-                        type="button"
-                        className={`choice-chip${selected.host_id === h.id ? " active" : ""}`}
-                        onClick={() => updateSelected({ host_id: h.id })}
-                      >
-                        {h.name || h.id}
-                      </button>
-                    ))}
-                  </div>
-                  <label className="field">引脚预设</label>
-                  <div className="choice-chips">
-                    <button
-                      type="button"
-                      className={`choice-chip${(selected.config as { preset?: string })?.preset === PRESET_CLASSROOM_S3.id ? " active" : ""}`}
-                      onClick={() => {
-                        const pins =
+                  ))}
+                </div>
+                <label className="field">引脚</label>
+                <div className="choice-chips">
+                  <button
+                    type="button"
+                    className={`choice-chip${(selected.config as { preset?: string })?.preset === PRESET_CLASSROOM_S3.id ? " active" : ""}`}
+                    onClick={() => {
+                      const pins =
+                        selected.kind === "climate" || selected.kind === "sensor"
+                          ? { dht: PRESET_CLASSROOM_S3.pins.dht }
+                          : selected.kind === "contact"
+                            ? { contact: PRESET_CLASSROOM_S3.pins.contact }
+                            : selected.kind === "pir"
+                              ? { gpio: PRESET_CLASSROOM_S3.pins.pir }
+                              : {};
+                      updateSelected({
+                        config: { ...(selected.config || {}), preset: PRESET_CLASSROOM_S3.id, pins },
+                      });
+                    }}
+                  >
+                    教室 S3
+                  </button>
+                  <button
+                    type="button"
+                    className={`choice-chip${(selected.config as { preset?: string })?.preset === "custom" ? " active" : ""}`}
+                    onClick={() =>
+                      updateSelected({
+                        config: { ...(selected.config || {}), preset: "custom" },
+                      })
+                    }
+                  >
+                    自定义
+                  </button>
+                </div>
+                {(selected.config as { preset?: string })?.preset === "custom" || selected.kind === "pir" ? (
+                  <>
+                    <label className="field">GPIO</label>
+                    <input
+                      className="input"
+                      value={String(
+                        ((selected.config as { pins?: Record<string, string> })?.pins || {}).gpio ||
+                          ((selected.config as { pins?: Record<string, string> })?.pins || {}).dht ||
+                          ((selected.config as { pins?: Record<string, string> })?.pins || {}).contact ||
+                          ((selected.config as { pins?: Record<string, string> })?.pins || {}).pir ||
+                          "",
+                      )}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        const key =
                           selected.kind === "climate" || selected.kind === "sensor"
-                            ? { dht: PRESET_CLASSROOM_S3.pins.dht }
-                            : selected.kind === "relay" || selected.kind === "door"
-                              ? { relay: PRESET_CLASSROOM_S3.pins.relay }
-                              : selected.kind === "contact"
-                                ? { contact: PRESET_CLASSROOM_S3.pins.contact }
-                                : {};
+                            ? "dht"
+                            : selected.kind === "contact"
+                              ? "contact"
+                              : "gpio";
                         updateSelected({
-                          config: { ...(selected.config || {}), preset: PRESET_CLASSROOM_S3.id, pins },
+                          config: {
+                            ...(selected.config || {}),
+                            preset: "custom",
+                            pins: { ...((selected.config as { pins?: object })?.pins || {}), [key]: v },
+                          },
                         });
                       }}
-                    >
-                      教室 S3
-                    </button>
-                    <button
-                      type="button"
-                      className={`choice-chip${(selected.config as { preset?: string })?.preset === "custom" ? " active" : ""}`}
-                      onClick={() =>
-                        updateSelected({
-                          config: { ...(selected.config || {}), preset: "custom" },
-                        })
-                      }
-                    >
-                      自定义
-                    </button>
-                  </div>
-                  {(selected.config as { preset?: string })?.preset === "custom" ||
-                  selected.kind === "pir" ||
-                  selected.kind === "button" ? (
-                    <>
-                      <label className="field">GPIO</label>
-                      <input
-                        className="input"
-                        value={String(
-                          ((selected.config as { pins?: Record<string, string> })?.pins || {}).gpio ||
-                            ((selected.config as { pins?: Record<string, string> })?.pins || {}).dht ||
-                            ((selected.config as { pins?: Record<string, string> })?.pins || {}).relay ||
-                            ((selected.config as { pins?: Record<string, string> })?.pins || {}).contact ||
-                            "",
-                        )}
-                        onChange={(e) => {
-                          const v = e.target.value;
-                          const key =
-                            selected.kind === "climate" || selected.kind === "sensor"
-                              ? "dht"
-                              : selected.kind === "relay" || selected.kind === "door"
-                                ? "relay"
-                                : selected.kind === "contact"
-                                  ? "contact"
-                                  : "gpio";
-                          updateSelected({
-                            config: {
-                              ...(selected.config || {}),
-                              preset: "custom",
-                              pins: { ...((selected.config as { pins?: object })?.pins || {}), [key]: v },
-                            },
-                          });
-                        }}
-                      />
-                    </>
-                  ) : null}
-                  <p className="muted">改引脚后需要重新烧录，保存不会改写固件。</p>
-                </>
-              ) : null}
-            </DrawerSection>
-            {isIo(selected.kind) || selected.kind === "climate" ? (
+                    />
+                  </>
+                ) : null}
+                <p className="muted">改引脚后需要重新烧录，保存不会改写固件。</p>
+              </DrawerSection>
+            ) : null}
+
+            {!isHost(selected.kind) && !isIo(selected.kind) ? (
+              <DrawerSection title="名称">
+                <input
+                  className="input"
+                  value={selected.name}
+                  onChange={(e) => updateSelected({ name: e.target.value })}
+                />
+              </DrawerSection>
+            ) : null}
+
+            {isIo(selected.kind) ? (
               <DrawerSection title="判定">
                 <PointFields
                   device={selected}
@@ -923,7 +752,7 @@ export function DeviceTopology({ sceneId, sceneName, devices, spaceIds, onReload
       >
         <DrawerSection title="类型">
           <div className="choice-chips">
-            {["climate", "relay", "contact", "pir", "rfid", "button"].map((k) => (
+            {REGISTER_KINDS.map((k) => (
               <button
                 key={k}
                 type="button"
@@ -936,6 +765,7 @@ export function DeviceTopology({ sceneId, sceneName, devices, spaceIds, onReload
           </div>
           <label className="field">名称</label>
           <input className="input" value={regName} onChange={(e) => setRegName(e.target.value)} />
+          <p className="muted">读卡 / 按钮 / 门控继电器等已预留协议，本轮不登记。</p>
         </DrawerSection>
       </Drawer>
     </div>
@@ -1026,115 +856,5 @@ function PointFields({
       )}
       <p className="muted">越限只告警，不改开门。保存不会改写固件采集周期。</p>
     </div>
-  );
-}
-
-function TreeIoRow({
-  d,
-  hostName,
-  hit,
-  onSelect,
-}: {
-  d: DraftDevice;
-  hostName: string;
-  hit?: boolean;
-  onSelect: (d: DraftDevice) => void;
-}) {
-  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
-    id: `dev:${d.id}`,
-    data: { deviceId: d.id },
-    disabled: !isIo(d.kind),
-  });
-  return (
-    <tr
-      ref={setNodeRef}
-      className={`${hit ? "hit" : ""}${isDragging ? " dragging" : ""}`}
-      onClick={() => onSelect(d)}
-    >
-      <td style={{ paddingLeft: hostName === "未接线" ? 8 : 28 }}>
-        {isIo(d.kind) ? (
-          <button type="button" className="topo-grip" {...listeners} {...attributes} aria-label="拖动">
-            <GripVertical size={12} />
-          </button>
-        ) : null}{" "}
-        {d.name}
-      </td>
-      <td>器件</td>
-      <td>{KIND_LABEL[d.kind]}</td>
-      <td>{hostName}</td>
-      <td>{pinSummary(d)}</td>
-      <td>{processValueText(d)}</td>
-      <td>{d.online ? "在线" : "离线"}</td>
-    </tr>
-  );
-}
-
-function HostTreeRows({
-  host,
-  kids,
-  matchIds,
-  highlight,
-  onlyMatch,
-  onSelect,
-  levelLabel,
-  droppable,
-}: {
-  host: DraftDevice;
-  kids: DraftDevice[];
-  matchIds: Set<string>;
-  highlight: Set<string>;
-  onlyMatch: boolean;
-  onSelect: (d: DraftDevice) => void;
-  levelLabel: string;
-  droppable: boolean;
-}) {
-  const [open, setOpen] = useState(true);
-  const { setNodeRef, isOver } = useDroppable({
-    id: `host:${host.id}`,
-    data: { hostId: host.id, kind: host.kind },
-    disabled: !droppable,
-  });
-  if (onlyMatch && !matchIds.has(host.id) && !kids.some((k) => matchIds.has(k.id))) return null;
-  return (
-    <>
-      <tr
-        ref={setNodeRef}
-        className={`${matchIds.has(host.id) || highlight.has(host.id) ? "hit" : ""}${isOver ? " over" : ""}`}
-        onClick={() => onSelect(host)}
-      >
-        <td>
-          <button
-            type="button"
-            className="linkish"
-            onClick={(e) => {
-              e.stopPropagation();
-              setOpen((v) => !v);
-            }}
-          >
-            {open ? "▾" : "▸"}
-          </button>{" "}
-          {host.name}
-        </td>
-        <td>{levelLabel}</td>
-        <td>{KIND_LABEL[host.kind]}</td>
-        <td>—</td>
-        <td>{pinSummary(host)}</td>
-        <td>{processValueText(host)}</td>
-        <td>{host.online ? "在线" : "离线"}</td>
-      </tr>
-      {open
-        ? kids
-            .filter((k) => !onlyMatch || matchIds.has(k.id) || highlight.has(k.id))
-            .map((k) => (
-              <TreeIoRow
-                key={k.id}
-                d={k}
-                hostName={host.name || host.id}
-                hit={matchIds.has(k.id) || highlight.has(k.id)}
-                onSelect={onSelect}
-              />
-            ))
-        : null}
-    </>
   );
 }
